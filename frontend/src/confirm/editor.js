@@ -8,7 +8,7 @@
 import {
     History, addMeasureAfter, badMeasures, clampSel, deleteMeasure, deleteNote, describeNote,
     firstSel, getNote, insertAfter, isEmptyMeasureSel, moveSel, setAlter, setDuration, stepPitch,
-    toggleDot, toggleRest, toggleTie,
+    tieCandidates, toggleDot, toggleRest, toggleTie,
 } from './model.js';
 import { renderNotation, waitForFonts } from './notation.js';
 import { createOriginalView } from './original.js';
@@ -57,14 +57,19 @@ export function createConfirmScreen({ root, onSubmit }) {
         const emptyText = empty.length
             ? `${empty.map((m) => m + 1).join('・')}小節目は音を読み取れませんでした（全音符を見落とすことがあります）。`
             : '';
+        const ties = tieCandidates(score);
+        const tieText = ties.length
+            ? `黄色の所（${ties.length}か所）はタイが抜けているかもしれません。原本でつながっていれば、前の音を選んで「タイ」を押してください。`
+            : '';
         summaryEl.textContent = bad.length
-            ? `${count}小節を読み取りました。赤い小節（${bad.map((m) => m + 1).join('・')}小節目）は拍が合いません。${emptyText}原本と見比べて直してください。`
-            : `${count}小節を読み取りました。原本と見比べて、違うところや足りない小節があれば直してください。`;
+            ? `${count}小節を読み取りました。赤い小節（${bad.map((m) => m + 1).join('・')}小節目）は拍が合いません。${emptyText}${tieText}原本と見比べて直してください。`
+            : `${count}小節を読み取りました。${tieText}原本と見比べて、違うところや足りない小節があれば直してください。`;
     }
 
     function updateSelectionInfo() {
         const note = getNote(score, sel);
-        if (note) selectionEl.textContent = `${sel.m + 1}小節目・${sel.i + 1}つ目：${describeNote(note)}`;
+        const maybeTie = note && tieCandidates(score).some((c) => c.m === sel.m && c.i === sel.i);
+        if (note) selectionEl.textContent = `${sel.m + 1}小節目・${sel.i + 1}つ目：${describeNote(note)}${maybeTie ? '（次の音とタイかも：T でつなげます）' : ''}`;
         else if (isEmptyMeasureSel(score, sel)) selectionEl.textContent = `${sel.m + 1}小節目（音がありません）：「＋ 足す」で音を入れられます`;
         else selectionEl.textContent = '音符をクリックして選んでください';
     }

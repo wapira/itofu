@@ -1080,6 +1080,12 @@ body {
   box-shadow: 0 1px 6px rgba(30, 27, 24, 0.15);
 }
 
+.confirm-scroll-notation {
+  /* 縦のスクロールバーが出ても幅が変わらないようにする（描いた五線譜が横にはみ出さないように） */
+  scrollbar-gutter: stable;
+  overflow-x: hidden;
+}
+
 .confirm-notation {
   cursor: pointer;
   user-select: none;

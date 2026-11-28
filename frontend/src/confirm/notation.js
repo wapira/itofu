@@ -8,7 +8,7 @@ import {
     Accidental, Beam, Dot, Formatter, Renderer, Stave, StaveNote, StaveTie, Tuplet, Voice,
 } from 'vexflow/bravura';
 
-import { keyAlter, measureStatus, tupletOccupied } from './model.js';
+import { keyAlter, measureStatus, tieCandidates, tupletOccupied } from './model.js';
 
 const LINE_HEIGHT = 130;        // 1段の高さ
 const TOP_PADDING = 30;         // 1段目の上の余白（高い音・小節番号のぶん）
@@ -19,6 +19,8 @@ const COLOR_SELECTED = '#b83227';
 const COLOR_BAD_FILL = 'rgba(184, 50, 39, 0.10)';
 const COLOR_BAD_STROKE = '#b83227';
 const COLOR_SELECTED_MEASURE = 'rgba(31, 54, 77, 0.10)';
+const COLOR_TIE_FILL = 'rgba(232, 176, 0, 0.22)';
+const COLOR_TIE_STROKE = '#c08a00';
 
 /** 調号の#の数 → VexFlow の調号名 */
 const MAJOR_KEYS = {
@@ -142,6 +144,7 @@ export function renderNotation(container, score, sel) {
     });
 
     drawTies(ctx, drawn);
+    drawTieCandidates(ctx, score, drawn, hits);
 
     return {
         selectedBox,
@@ -263,6 +266,37 @@ function buildTuplets(notes, staveNotes) {
 /** 連桁でつなげる長さ（8分より短い）か */
 function canBeam(staveNotes) {
     return staveNotes.every((n) => ['8', '16', '32'].includes(n.getDuration()));
+}
+
+/**
+ * タイが抜けているかもしれない所（同じ高さで拍の頭をまたぐのにタイがない2つの音）を黄色で囲む。
+ * 2つの音が別の段にあるときは、それぞれを囲む。
+ */
+function drawTieCandidates(ctx, score, drawn, hits) {
+    const boxOf = new Map(hits.map((h) => [`${h.m}:${h.i}`, h]));
+    const lineOf = new Map(drawn.map((d) => [`${d.m}:${d.i}`, d.line]));
+    const order = drawn.map((d) => `${d.m}:${d.i}`);
+    const mark = (x, y, w, h) => {
+        ctx.save();
+        ctx.setFillStyle(COLOR_TIE_FILL);
+        ctx.fillRect(x, y, w, h);
+        ctx.rect(x, y, w, h, { fill: 'none', stroke: COLOR_TIE_STROKE, 'stroke-width': 1.2, 'stroke-dasharray': '3,2' });
+        ctx.restore();
+    };
+    for (const { m, i } of tieCandidates(score)) {
+        const id = `${m}:${i}`;
+        const nextId = order[order.indexOf(id) + 1];
+        const a = boxOf.get(id);
+        const b = boxOf.get(nextId);
+        if (!a || !b) continue;
+        if (lineOf.get(id) === lineOf.get(nextId)) {
+            const top = Math.min(a.y, b.y) - 4;
+            const bottom = Math.max(a.y + a.h, b.y + b.h) + 4;
+            mark(a.x - 4, top, b.x + b.w - a.x + 8, bottom - top);
+        } else {
+            [a, b].forEach((h) => mark(h.x - 4, h.y - 4, h.w + 8, h.h + 8));
+        }
+    }
 }
 
 /** タイを描く。段をまたぐときは、段の終わりと次の段の始まりに分けて描く */
