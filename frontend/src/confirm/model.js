@@ -71,46 +71,6 @@ export function badMeasures(score) {
 }
 
 
-/**
- * タイが抜けているかもしれない所。
- * タイが抜けても小節の拍の合計は変わらないので、拍のチェック（赤枠）では見つからない。
- * そこで「同じ高さの音が続き、拍の頭をまたぐ（前の音が拍の途中から始まり、次の音が拍の頭から始まる）
- * のにタイがない」所に印を付ける。小節をまたぐ所も見る。
- * Audiveris が見落としたタイはこの形が多い（16分音符と4分音符をつなぐ短いタイなど）。
- * ただし、本当にタイがない所にも付くので、赤枠のようには扱わない（確かめてもらうだけ）。
- * 返すもの：[{ m, i }]（タイを付けるなら、この音に付ける＝続く2つの音の前の方）
- */
-export function tieCandidates(score) {
-    const beatQuarters = 4 / score.time.beatType;   // 1拍が4分音符いくつぶんか
-    const onBeat = (pos) => {
-        const beats = pos / beatQuarters;
-        return Math.abs(beats - Math.round(beats)) < EPS;
-    };
-    const seq = [];
-    score.measures.forEach((measure, m) => {
-        let pos = 0;
-        measure.notes.forEach((note, i) => {
-            seq.push({ m, i, note, pos });
-            pos += noteQuarters(note);
-        });
-    });
-    const result = [];
-    for (let k = 0; k + 1 < seq.length; k++) {
-        const a = seq[k];
-        const b = seq[k + 1];
-        if (a.note.rest || b.note.rest || a.note.tie) continue;
-        if (pitchNumber(a.note.pitch) !== pitchNumber(b.note.pitch)) continue;
-        if (!onBeat(a.pos) && onBeat(b.pos)) result.push({ m: a.m, i: a.i });
-    }
-    return result;
-}
-
-/** 音の高さを半音の数にする（同じ高さか比べるため。C4 = 60） */
-function pitchNumber(p) {
-    return 12 * (p.octave + 1) + { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[p.step] + p.alter;
-}
-
-
 // ---------- 音の高さ ----------
 
 /** 調号で付く変化（#なら1、♭なら-1、なしなら0） */

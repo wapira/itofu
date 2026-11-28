@@ -8,10 +8,11 @@
 import {
     History, addMeasureAfter, badMeasures, clampSel, deleteMeasure, deleteNote, describeNote,
     firstSel, getNote, insertAfter, isEmptyMeasureSel, moveSel, setAlter, setDuration, stepPitch,
-    tieCandidates, toggleDot, toggleRest, toggleTie,
+    toggleDot, toggleRest, toggleTie,
 } from './model.js';
 import { renderNotation, waitForFonts } from './notation.js';
 import { createOriginalView } from './original.js';
+import { createPlayer } from './player.js';
 
 /** 数字キー → 音符の種類（MuseScore と同じ並び） */
 const KEY_DURATIONS = { '2': '32', '3': '16', '4': '8', '5': 'q', '6': 'h', '7': 'w' };
@@ -26,6 +27,8 @@ export function createConfirmScreen({ root, onSubmit }) {
     const errorEl = $('#confirm-error');
     const warningsEl = $('#confirm-warnings');
     const submitBtn = $('#btn-confirm-submit');
+    const playBtn = $('#btn-play');
+    const playFromStartBtn = $('#btn-play-start');
     const metaInputs = {
         title: $('#meta-title'),
         composer: $('#meta-composer'),
@@ -57,19 +60,14 @@ export function createConfirmScreen({ root, onSubmit }) {
         const emptyText = empty.length
             ? `${empty.map((m) => m + 1).join('・')}小節目は音を読み取れませんでした（全音符を見落とすことがあります）。`
             : '';
-        const ties = tieCandidates(score);
-        const tieText = ties.length
-            ? `黄色の所（${ties.length}か所）はタイが抜けているかもしれません。原本でつながっていれば、前の音を選んで「タイ」を押してください。`
-            : '';
         summaryEl.textContent = bad.length
-            ? `${count}小節を読み取りました。赤い小節（${bad.map((m) => m + 1).join('・')}小節目）は拍が合いません。${emptyText}${tieText}原本と見比べて直してください。`
-            : `${count}小節を読み取りました。${tieText}原本と見比べて、違うところや足りない小節があれば直してください。`;
+            ? `${count}小節を読み取りました。赤い小節（${bad.map((m) => m + 1).join('・')}小節目）は拍が合いません。${emptyText}原本と見比べて直してください。`
+            : `${count}小節を読み取りました。原本と見比べて、違うところや足りない小節があれば直してください。`;
     }
 
     function updateSelectionInfo() {
         const note = getNote(score, sel);
-        const maybeTie = note && tieCandidates(score).some((c) => c.m === sel.m && c.i === sel.i);
-        if (note) selectionEl.textContent = `${sel.m + 1}小節目・${sel.i + 1}つ目：${describeNote(note)}${maybeTie ? '（次の音とタイかも：T でつなげます）' : ''}`;
+        if (note) selectionEl.textContent = `${sel.m + 1}小節目・${sel.i + 1}つ目：${describeNote(note)}`;
         else if (isEmptyMeasureSel(score, sel)) selectionEl.textContent = `${sel.m + 1}小節目（音がありません）：「＋ 足す」で音を入れられます`;
         else selectionEl.textContent = '音符をクリックして選んでください';
     }
@@ -110,11 +108,51 @@ export function createConfirmScreen({ root, onSubmit }) {
         }
     }
 
+    // ---------- 再生 ----------
+
+    // 鳴っている音符を選んだ状態にして目で追えるようにする（止めたら、そこを直せる）
+    const player = createPlayer({
+        onPosition: (pos) => {
+            sel = pos;
+            render({ scrollToSelection: true });
+        },
+        onEnd: () => updatePlayButtons(),
+    });
+
+    function updatePlayButtons() {
+        const playing = player.playing;
+        playBtn.textContent = playing ? '■ 停止' : '▶ 選んだ音から再生';
+        playBtn.classList.toggle('pressed', playing);
+        playFromStartBtn.disabled = playing;
+    }
+
+    /** テンポの入力欄の値（読めないときは80） */
+    function currentTempo() {
+        const tempo = Number(metaInputs.tempo.value);
+        return tempo >= 1 && tempo <= 400 ? tempo : 80;
+    }
+
+    /** 再生・停止を切り替える。fromStart なら曲の頭から、そうでなければ選んでいる音から */
+    function togglePlay({ fromStart = false } = {}) {
+        if (player.playing) {
+            player.stop();
+        } else {
+            player.play(score, { tempo: currentTempo(), from: fromStart ? null : sel });
+        }
+        updatePlayButtons();
+    }
+
+    function stopPlaying() {
+        if (player.playing) player.stop();
+        updatePlayButtons();
+    }
+
     // ---------- 編集 ----------
 
     /** 編集を1つ行う。fn は { score, sel } を返す */
     function edit(fn) {
         if (!sel) return;
+        stopPlaying();   // 古い楽譜のまま鳴り続けないように
         const result = fn(score, sel);
         if (result.score === score) return;
         history.push({ score, sel });
@@ -148,6 +186,7 @@ export function createConfirmScreen({ root, onSubmit }) {
     }
 
     function undo() {
+        stopPlaying();
         const prev = history.undo({ score, sel });
         if (!prev) return;
         ({ score, sel } = prev);
@@ -155,6 +194,7 @@ export function createConfirmScreen({ root, onSubmit }) {
     }
 
     function redo() {
+        stopPlaying();
         const next = history.redo({ score, sel });
         if (!next) return;
         ({ score, sel } = next);
@@ -171,6 +211,8 @@ export function createConfirmScreen({ root, onSubmit }) {
     root.querySelectorAll('[data-op]').forEach((btn) => {
         btn.addEventListener('click', () => runOp(btn.dataset.op, btn));
     });
+    playBtn.addEventListener('click', () => togglePlay());
+    playFromStartBtn.addEventListener('click', () => togglePlay({ fromStart: true }));
     $('#btn-zoom-in').addEventListener('click', () => originalView.zoomIn());
     $('#btn-zoom-out').addEventListener('click', () => originalView.zoomOut());
 
@@ -178,7 +220,10 @@ export function createConfirmScreen({ root, onSubmit }) {
         if (!layout) return;
         const rect = notationEl.getBoundingClientRect();
         const hit = layout.hitTest(e.clientX - rect.left, e.clientY - rect.top);
-        if (hit) select(hit);
+        if (hit) {
+            stopPlaying();
+            select(hit);
+        }
     });
 
     document.addEventListener('keydown', (e) => {
@@ -189,6 +234,7 @@ export function createConfirmScreen({ root, onSubmit }) {
         if (ctrl && e.key.toLowerCase() === 'z' && !e.shiftKey) undo();
         else if (ctrl && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) redo();
         else if (ctrl || e.altKey) handled = false;
+        else if (e.key === ' ') togglePlay();
         else if (e.key === 'ArrowRight') select(moveSel(score, sel, 1));
         else if (e.key === 'ArrowLeft') select(moveSel(score, sel, -1));
         else if (e.key === 'ArrowUp') edit(OPS.up);
@@ -221,6 +267,7 @@ export function createConfirmScreen({ root, onSubmit }) {
             metaInputs.tempo.focus();
             return;
         }
+        stopPlaying();
         const bad = badMeasures(score);
         if (bad.length && !window.confirm(
             `${bad.map((m) => m + 1).join('・')}小節目は拍が合っていません。このまま糸譜を作りますか？`)) return;
@@ -272,6 +319,7 @@ export function createConfirmScreen({ root, onSubmit }) {
          * warnings：読み取りの注意（そのまま並べて出す）、missingFields：読み取れなかった曲の情報（title / composer / tempo）
          */
         async open(file, data, { warnings = [], missingFields = [] } = {}) {
+            stopPlaying();
             score = structuredClone(data);
             showMeta(data, missingFields);
             warningsEl.replaceChildren(...warnings.map((w) => {
@@ -292,5 +340,8 @@ export function createConfirmScreen({ root, onSubmit }) {
             render();
             await original;
         },
+
+        /** 再生を止める（ほかの画面に移るとき） */
+        stop: stopPlaying,
     };
 }

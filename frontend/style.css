@@ -1095,6 +1095,24 @@ body {
   display: block;
 }
 
+.play-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.6rem;
+  margin-bottom: 0.55rem;
+}
+
+.tool-btn.tool-play {
+  min-width: 11rem;
+  border-color: var(--gold-foil);
+}
+
+.play-hint {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
 .edit-toolbar {
   display: flex;
   flex-wrap: wrap;

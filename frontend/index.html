@@ -134,6 +134,12 @@
             <p id="confirm-selection" class="confirm-selection"></p>
           </div>
 
+          <div class="play-bar">
+            <button type="button" id="btn-play" class="tool-btn tool-play" title="選んでいる音から再生（スペースキー）／停止">▶ 選んだ音から再生</button>
+            <button type="button" id="btn-play-start" class="tool-btn" title="曲の頭から再生">⏮ 最初から</button>
+            <span class="play-hint">テンポは上の「テンポ（♩=）」の速さで鳴ります</span>
+          </div>
+
           <div class="edit-toolbar" role="toolbar" aria-label="音符の編集">
             <div class="tool-group">
               <button type="button" class="tool-btn" data-op="undo" title="元に戻す（Ctrl+Z）">↶ 戻す</button>
@@ -169,7 +175,7 @@
           <div id="confirm-notation-scroll" class="confirm-scroll confirm-scroll-notation">
             <div id="confirm-notation" class="confirm-notation"></div>
           </div>
-          <p class="confirm-keys">キー操作：← → 選ぶ ／ ↑ ↓ 高さ ／ 3〜7 長さ（16分〜全音符） ／ . 付点 ／ 0 休符 ／ T タイ ／ Delete 消す ／ Ctrl+Z 戻す</p>
+          <p class="confirm-keys">キー操作：スペース 再生・停止 ／ ← → 選ぶ ／ ↑ ↓ 高さ ／ 3〜7 長さ（16分〜全音符） ／ . 付点 ／ 0 休符 ／ T タイ ／ Delete 消す ／ Ctrl+Z 戻す</p>
         </div>
       </div>
 

@@ -72,6 +72,8 @@ const confirmScreen = createConfirmScreen({
  * 画面遷移
  */
 function showStep(stepNumber) {
+    if (stepNumber !== STEP.CONFIRM) confirmScreen.stop();  // 確認画面を出たら再生を止める
+
     Object.entries(screens).forEach(([num, el]) => {
         const active = Number(num) === stepNumber;
         el.hidden = !active;
