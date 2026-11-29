@@ -1,7 +1,7 @@
 """段階1（②解析）：MusicXML を読み込み、Score（音のリスト＋曲の情報）にする。
 
-対象：1パート・単旋律。
-  - パートが複数あるときは1つ目だけ使う
+対象：大譜表は上段（staff=1）、単旋律。
+  - パートが複数あるときは1つ目、その上段を明示的に選ぶ
   - 和音は一番上の音だけ使う
   - 1小節に声部（voice）が複数あるときは1つ目だけ使う
   - タイでつながった音は1つにまとめる（始まりの小節・位置に置き、長さを足す）
@@ -25,10 +25,10 @@ DEFAULT_TIME = (4, 4)       # 楽譜に拍子がないときの値
 
 def parse_score(source: str | Path | bytes) -> Score:
     """MusicXML（ファイルのパス、または中身のバイト列）から Score を作る。"""
-    if isinstance(source, bytes):
-        s = converter.parseData(source, format="musicxml")
-    else:
-        s = converter.parse(str(source), format="musicxml")
+    from .upper_staff import select_upper_staff
+    data = source if isinstance(source, bytes) else Path(source).read_bytes()
+    selected, _ = select_upper_staff(data)
+    s = converter.parseData(selected, format="musicxml")
 
     part = s.parts[0] if s.parts else s
     part = part.stripTies()  # タイをまとめた新しいストリームを返す
