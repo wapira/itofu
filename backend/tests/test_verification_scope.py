@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from PIL import Image, ImageDraw, ImageFont
 import test_verify_image as fixtures
 from test_upper_staff import grand_xml
-from koto.verify_image import verify_images, _font_bytes, _Detector
+from koto.verify_image import verify_images, _font_bytes, _Detector, ImageCheckError
 from koto.upper_staff import select_upper_staff
 
 
@@ -90,6 +90,18 @@ class VerificationScopeTests(unittest.TestCase):
         b=BytesIO();image.save(b,format='PNG')
         report=verify_images([b.getvalue()],selected,fonts=self.fonts,source_staff_count=2,excluded_voice_measures=selection['excludedVoiceMeasures'])
         self.assertEqual([i['code'] for i in report['issues']],['voice_check_unavailable'])
+
+    def test_short_final_staff_cannot_disappear_with_the_omr_output(self):
+        data,xml=self.fixture().fixture()
+        original=Image.open(BytesIO(data)).convert('L')
+        image=Image.new('L',(800,620),255)
+        image.paste(original,(0,0))
+        image.paste(original.crop((0,0,290,310)),(0,310))
+        b=BytesIO();image.save(b,format='PNG')
+        # Only the first measure is in XML. The cropped/short final staff must
+        # be seen independently and prevent a falsely "checked" result.
+        with self.assertRaisesRegex(ImageCheckError,'小節数'):
+            verify_images([b.getvalue()],xml,fonts=self.fonts)
 
     def test_tempo_head_and_numeric_zero_are_excluded_together(self):
         data,xml=self.fixture().fixture()

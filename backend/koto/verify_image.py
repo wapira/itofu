@@ -220,7 +220,10 @@ class _Detector:
         sums = (horizontal > 0).sum(axis=1)
         if sums.max() == 0:
             raise ImageCheckError("五線を独立検出できませんでした。")
-        ys = np.flatnonzero(sums > sums.max() * .45)
+        # A final system may occupy only a small fraction of the page width.
+        # Still require five evenly spaced, thin lines below; don't silently
+        # ignore a short system also missed by the OMR engine.
+        ys = np.flatnonzero(sums > max(80, sums.max() * .15))
         runs = [r for r in np.split(ys, np.where(np.diff(ys) > 1)[0] + 1) if len(r)]
         rows = [float(np.mean(r)) for r in runs]
         result, i = [], 0
