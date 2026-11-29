@@ -29,8 +29,10 @@ const EPS = 1e-6;
 /**
  * MusicXML の文字列から確認画面のJSONを作る。
  * meta：バックエンドが読み取った曲の情報 { title, composer, tempo }（MusicXML より優先する）
+ * keepMeasures：曲末の休符だけの小節を消すときも、この数の小節までは残す
+ *   （原本画像との照合で指摘された小節が曲末にあるとき。全音符を全休符と読み違えていることがある）
  */
-export function musicXmlToConfirm(xmlText, meta = {}) {
+export function musicXmlToConfirm(xmlText, meta = {}, { keepMeasures = 0 } = {}) {
     const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
     if (doc.querySelector('parsererror')) throw new Error('読み取った楽譜（MusicXML）を読めませんでした');
     const part = doc.querySelector('score-partwise > part');
@@ -118,7 +120,7 @@ export function musicXmlToConfirm(xmlText, meta = {}) {
     // 音が1つもない小節は「読み取れなかった小節」（全音符を見落とすことがある）なので残し、
     // 赤枠で知らせる（ここで消すと、最後の全音符がなくなったことに気づけない）。
     const restOnly = (m) => m.notes.length > 0 && m.notes.every((n) => n.rest);
-    while (measures.length > 1 && restOnly(measures[measures.length - 1])) {
+    while (measures.length > Math.max(1, keepMeasures) && restOnly(measures[measures.length - 1])) {
         measures.pop();
     }
 

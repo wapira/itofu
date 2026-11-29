@@ -66,11 +66,18 @@ export async function convertFile(file, signal) {
             'PDF・PNGの読み取りはまだ使えません（バックエンドの準備中です）');
     }
     const body = await res.json();
+    // 照合で指摘された小節は、曲末の休符だけの小節でも消さない（そこを直してもらうため）
+    const flaggedMeasures = [
+        ...(body.suspiciousMeasures ?? []),
+        ...(body.reviewIssues ?? []).map((issue) => issue.measure),
+    ].filter(Number.isInteger);
+    const keepMeasures = body.verification?.status === 'unavailable' || !flaggedMeasures.length
+        ? 0 : Math.max(...flaggedMeasures) + 1;
     const data = musicXmlToConfirm(body.musicxml, {
         title: body.score?.title,
         composer: body.score?.composer,
         tempo: body.score?.tempo,
-    });
+    }, { keepMeasures });
     // 原本画像との照合（バックエンドの verify_image）。指摘は一覧と赤枠で見せるので、
     // warnings に同じ内容が文章で入っている行は除く
     const verification = body.verification ?? {};
