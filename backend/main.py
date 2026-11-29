@@ -149,6 +149,9 @@ def recognize_for_review(file: UploadFile = File(...)) -> dict:
         "musicxml": result.musicxml.decode("utf-8-sig"),
         "missing_fields": result.missing_fields,
         "warnings": result.warnings,
+        "verification": result.verification,
+        "suspiciousMeasures": result.verification.get("suspiciousMeasures", []),
+        "reviewIssues": result.verification.get("issues", []),
     }
 
 

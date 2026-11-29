@@ -37,3 +37,4 @@ tzdata==2026.6
 urllib3==2.8.0
 uvicorn==0.54.0
 webcolors==25.10.0
+opencv-python-headless==5.1.0.95

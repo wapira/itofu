@@ -21,7 +21,7 @@ Audiverisの出力ファイルは一時フォルダ内で作成し、処理後�
 """
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from io import BytesIO
 import json
 import math
@@ -52,6 +52,7 @@ class ScoreExtraction:
     musicxml: bytes
     missing_fields: list[str]  # title / composer / tempo
     warnings: list[str]
+    verification: dict = field(default_factory=dict)
     # score.tempoは整数の四分音符BPM。未認識時の既定値はmissing_fieldsで区別する。
 
 
@@ -248,7 +249,7 @@ def _extract_document(
         output = work / "output"
         output.mkdir()
         command = [
-            executable, "-batch", "-transcribe", "-export",
+            executable, "-batch", "-transcribe", "-export", "-save",
             "-constant", "org.audiveris.omr.text.Language.defaultSpecification=" + languages,
             "-output", str(output), "--", str(input_path),
         ]
@@ -270,6 +271,24 @@ def _extract_document(
         if len(exported) != 1:
             raise RecognitionError("複数の楽譜が生成されました。1曲分のPDFまたは1ページの写真で試してください")
         musicxml = _read_musicxml(exported[0])
+
+        # Keep recognition and independent image checking inside the same temporary
+        # directory. BINARY.png is used only as source pixels, not recognized heads.
+        from .verify_image import ImageCheckError, unavailable, verify_omr
+        books = sorted(output.rglob("*.omr"))
+        try:
+            if len(books) != 1:
+                raise ImageCheckError("画像照合用の中間ファイルが保存されていません。")
+            archive = Path(executable).resolve().parent.parent / "app" / "audiveris.jar"
+            verification = verify_omr(books[0], musicxml, font_archive=archive)
+        except (ImageCheckError, ImportError, OSError, ET.ParseError) as error:
+            # A check that cannot run must stay visible; never treat it as a clean result.
+            try:
+                part = _strip_namespaces(ET.fromstring(musicxml)).find("part")
+                count = len(part.findall("measure")) if part is not None else 0
+            except ET.ParseError:
+                count = 0
+            verification = unavailable(str(error), count)
 
     try:
         root = _strip_namespaces(ET.fromstring(musicxml))
@@ -296,7 +315,14 @@ def _extract_document(
         messages.append(f"テンポは未認識のため、仮の値として四分音符BPM {DEFAULT_TEMPO}を設定しています。")
     if len(root.findall("part")) > 1:
         messages.append("複数パートのうち先頭のパートだけを解析しています。")
-    return ScoreExtraction(score=score, musicxml=musicxml, missing_fields=missing, warnings=messages)
+    image_issues = verification.get("issues", [])
+    if image_issues:
+        messages.append(f"原本画像との照合で{len(image_issues)}件の要確認箇所があります。")
+        messages.extend("[画像照合] " + item["message"] for item in image_issues[:20])
+        if len(image_issues) > 20:
+            messages.append(f"ほか{len(image_issues) - 20}件。詳細はverification.issuesを確認してください。")
+    return ScoreExtraction(score=score, musicxml=musicxml, missing_fields=missing,
+                           warnings=messages, verification=verification)
 
 
 def extract_pdf(
@@ -352,7 +378,7 @@ def main() -> None:
     except (RecognitionError, ValueError, OSError) as error:
         parser.exit(1, f"認識エラー: {error}\n")
     print(json.dumps({"score": asdict(result.score), "missing_fields": result.missing_fields,
-                      "warnings": result.warnings}, ensure_ascii=False, indent=2))
+                      "warnings": result.warnings, "verification": result.verification}, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

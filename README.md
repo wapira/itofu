@@ -47,6 +47,7 @@ backend/
     constants.py       箏の定数：弦名、平調子、押し手（共有）
     schemas.py         Score / Note / Candidateなどの共通データ型
     omr.py             ① 読み取り：PDF・PNG → MusicXML・曲情報・音データ
+    verify_image.py    原本画像からタイ・音符位置を検出し、認識結果と照合
     parse.py           ② 解析：MusicXML → 音のリスト（解析担当）
     assign.py          ③ 弦の割り当て（アルゴリズム担当）
     tuning.py          ③ 調弦の探索（アルゴリズム担当）
@@ -360,6 +361,105 @@ FormDataの `Content-Type` はブラウザに設定させます。手動指定�
 - `missing_fields`：未認識の項目名の配列（`title` / `composer` / `tempo`）。すべて認識できた場合は空配列です。
 - `warnings`：注意事項の文字列配列。原本との照合、未認識項目などを伝えます。
 - タイトル・作曲者を認識できなかった場合は空文字です。テンポを認識できなかった場合は仮の80 BPMになり、`missing_fields` に `tempo` が入ります。80を認識結果だと決めつけず、人間が確認できるようにしてください。
+
+#### 原本画像との照合（タイ・音高）
+
+読み取り時に、Audiverisが保存した原本の二値画像をOpenCVでも検査します。
+五線・音部記号・調号・臨時記号・音符位置・曲線を画像から検出し、MusicXMLと照合します。
+Audiverisの音符座標・pitch・grade・slurを検出の入力には使いません。
+ただし画像化・二値化はAudiverisと共通であり、別のOMRエンジンによる二重認識ではありません。
+
+実装は `backend/koto/verify_image.py` です。認識した楽譜を勝手に修正・自動確定する処理ではなく、次の要確認候補を返します。
+
+- 画像に同じ音高の音符をつなぐ曲線があるのに、MusicXMLにタイがない。
+- 画像側の音高とMusicXMLのMIDI音高が違う（音部記号・調号・臨時記号も考慮）。
+- 音符数が違う、タイの端の音を対応付けられない、認識したタイを画像で確認できない。
+- 画像の音部記号・調号とMusicXMLの指定が一致しない。
+- 低解像度や強い傾きなどで検査できない。**検査不能は「問題なし」にせず、未検証として返します。**
+
+`POST /api/review/recognize` の応答には、従来の項目に加えて次の項目が入ります。
+
+```json
+{
+  "suspiciousMeasures": [
+    1
+  ],
+  "reviewIssues": [
+    {
+      "code": "missing_tie",
+      "severity": "warning",
+      "page": 0,
+      "measure": 1,
+      "noteIndex": 2,
+      "relatedMeasure": 1,
+      "message": "2小節目の3番目：画像にタイ候補がありますが、認識結果にありません。",
+      "box": {
+        "x": 0.43,
+        "y": 0.15,
+        "width": 0.02,
+        "height": 0.01
+      },
+      "evidenceScore": 0.8
+    }
+  ],
+  "verification": {
+    "status": "partial",
+    "method": "image_geometry_v1",
+    "summary": {
+      "imageNotes": 138,
+      "checkedPitches": 136,
+      "candidateTies": 18,
+      "checkedTies": 14,
+      "issueCount": 6
+    }
+  }
+}
+```
+
+これは抜粋例です。`verification` の中には全件の `issues`、`suspiciousMeasures`、ページ寸法 `pages`、対象範囲 `limits` も入ります。
+
+- `status`：`checked`＝対象の照合を実行、`partial`＝一部を照合できない、`unavailable`＝照合できない。`checked` は「正解保証」や「警告なし」を意味しません。
+- `suspiciousMeasures`：要確認の小節番号、**0始まり**。拍数チェックの結果と合併して表示します。
+- `reviewIssues`：個別の理由。`verification.issues` と同じ内容です。
+- `page` / `measure` / `noteIndex`：すべて0始まり。不明・小節全体への指摘ではnullです。
+- **`noteIndex` は読み取り直後のMusicXMLの音符・休符の順番**（最初の声部、和音は最高音）。タイをまとめた `score.notes` の添字ではありません。
+- `relatedMeasure`：タイの相手側の小節番号。小節またぎの候補ではこちらにも警告を出します。
+- `box`：ページ画像に対する0〜1の座標・幅・高さ。照合に使った二値画像上の位置です。原本が回転・補正されている場合は、元の写真へ重ねる際に座標変換が必要です。
+- 音高不一致の `expected` / `observed`：画像側の推定MIDI音高／MusicXMLのMIDI音高。画像側も推定であり、必ず正しいとは限りません。
+- `evidenceScore`：曲線の形状照合の指標です。正解確率ではありません。
+- 指摘は従来の `warnings` にも日本語で要約されます。
+
+フロント担当への接続例（`body` が読み取りAPIの応答、`data` が `musicXmlToConfirm()` の結果）：
+
+```js
+const imageIssues = body.reviewIssues ?? [];
+data.suspiciousMeasures = [...new Set([
+  ...(data.suspiciousMeasures ?? []),
+  ...(body.suspiciousMeasures ?? []),
+])];
+// imageIssues の message・measure・noteIndex を確認画面の案内に使う。
+```
+
+**赤枠の描画条件も、拍数不一致だけでなく `data.suspiciousMeasures` に含まれる小節を対象にしてください。**
+APIからの情報を保存するだけでは、既存の `measureStatus()` だけを使う描画に画像警告は出ません。
+画像の指摘は読み取り直後のデータに対応します。編集で音を増減した場合は、元の位置を追跡するか、指摘を解決済みとして管理します。
+
+現在の対象は、印刷された1パート・1段の単旋律、一定の音部記号・調号、8ページ以内・合計8000万画素以内です。
+強い傾き・湾曲・低解像度・重嬰重変などは検査不能になる場合があります。
+段・ページをまたいで**欠落した**タイの検出は対象外です。認識結果に段またぎのタイがある場合は未検証として警告します。
+この対象範囲・形状検出の限界があるため、警告のない場所の正しさを保証しません。`confirmed` はこれまでどおり人間の確認後に送ります。
+
+検証：
+
+```bash
+docker compose exec backend python -m unittest discover -s tests -v
+```
+
+合成画像で、音高・タイ・調号・臨時記号・音部記号・フォント・解像度・余計な曲線警告をテストします。
+手元の「糸」のPDF・PNGでは画像上の音符138個とタイ18本を検出し、以前見落としたタイの小節も要確認に含まれることを確認しました。
+正しい照合用データでは警告0件、ラ4→ソ4への変更と、タイ18本をすべて消したデータにはそれぞれ対応する警告が出ました。
+これは1曲と合成画像での検証結果で、すべての譜面の検出率を保証するものではありません。
+ユーザーの楽譜はリポジトリに含めていません。
 
 #### 2. 確認後の糸譜変換API
 

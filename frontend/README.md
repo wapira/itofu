@@ -12,6 +12,7 @@ APIの仕様は [リポジトリREADMEの「PDF・PNGの読み取りと確認・
 - 接続設定：`frontend/.env` の `VITE_API_BASE=http://127.0.0.1:8000`。手元の確認環境は8001番なので、その場合は末尾を8001にします。変更後はViteを再起動します。
 - `127.0.0.1` はフロントを使う人自身のPCです。別PCのAPIを使う場合は、そのPCのIPを接続先にし、バックエンド側のCORSにブラウザで開くフロントのURLを追加します。
 - 読み取り：`POST /api/review/recognize` にPDF・PNGをFormDataの `file` で送信。返る `score` を編集対象とし、`musicxml` から調号・音部記号なども取得します。`missing_fields` と `warnings` を扱い、仮のテンポを確定した認識結果として扱わないでください。
+- 原本画像の検査：APIの `suspiciousMeasures`（0始まり）を拍数チェックと合併し、赤枠の描画条件にも反映してください。理由は `reviewIssues`、検査範囲は `verification` で返ります。`noteIndex` はタイをまとめる前のMusicXMLの順番です。詳しい形式は [画像照合APIの説明](../README.md#原本画像との照合タイ音高) を参照してください。
 - 編集中：ScoreからMusicXMLを生成し直して五線譜を更新します。原本PDF・PNGはそのまま保持します。編集のたびにAPIを呼ぶ必要はありません。
 - 確定：人間の確認後、`POST /api/review/convert` に `{ "score": 編集後のScore, "confirmed": true }` をJSONで送信します。`_id` など表示用の情報や認識直後のMusicXMLは送りません。
 - 変換結果：下の「JSONの形」と同じデータが返ります。候補数は1〜3件。Aがない場合もあります。
