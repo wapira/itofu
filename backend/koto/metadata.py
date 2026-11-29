@@ -271,9 +271,13 @@ def _image_tempo(image, commands, languages, work, fonts):
         if len(values)!=1: continue
         number=values.pop(); bpm=number*unit[0]
         if 1<=bpm<=600:
+            tight = _box([(left+unit[2][0],top+unit[2][1],unit[2][2],unit[2][3]),
+                          (x,y,w,b[1]+b[3]-y),
+                          (x+w+2+bbox[0],top+bbox[1],bbox[2]-bbox[0],bbox[3]-bbox[1])])
             results.append((bpm,TextLine(f'音符倍率 {unit[0]:g} × {number}',
                 (left/image.width,top/image.height,(min(image.width,x+w+size*2.7)-left)/image.width,(bottom-top)/image.height)),False,
-                ((left+unit[2][0])/image.width,(top+unit[2][1])/image.height,unit[2][2]/image.width,unit[2][3]/image.height)))
+                ((left+unit[2][0])/image.width,(top+unit[2][1])/image.height,unit[2][2]/image.width,unit[2][3]/image.height),
+                (tight[0]/image.width,tight[1]/image.height,tight[2]/image.width,tight[3]/image.height)))
     return results
 
 
@@ -342,12 +346,14 @@ def extract_metadata(path, existing, *, languages='jpn+eng', font_archive=None, 
                     try: fonts=_font_bytes(font_archive)
                     except (ImageCheckError,OSError): fonts={}
                     tempos=_image_tempo(header,commands,languages,work,fonts)
-                    for bpm,_,_,box in tempos:
+                    for bpm,_,_,box,mark_box in tempos:
                         x,y,w,h=box
                         report['metronome_symbols'].append({'bpm':bpm,'page':0,
-                            'box':dict(zip(('x','y','width','height'),(x,y*bottom/image.height,w,h*bottom/image.height)))})
+                            'box':dict(zip(('x','y','width','height'),(x,y*bottom/image.height,w,h*bottom/image.height))),
+                            'mark_box':dict(zip(('x','y','width','height'),
+                                (mark_box[0],mark_box[1]*bottom/image.height,mark_box[2],mark_box[3]*bottom/image.height)))})
                     if len({c[0] for c in tempos})==1 and 'tempo' in missing:
-                        value,line,_,_=tempos[0]
+                        value,line,_,_,_=tempos[0]
                         # _image_tempo boxes use the header height; map back to page.
                         x,y,w,h=line.box
                         line.box=(x,y*bottom/image.height,w,h*bottom/image.height)

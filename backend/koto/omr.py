@@ -301,7 +301,11 @@ def _extract_document(
             if len(books) != 1:
                 raise ImageCheckError("画像照合用の中間ファイルが保存されていません。")
             verification = verify_omr(books[0], musicxml, font_archive=archive,
-                                      source_staff_count=selection["sourceSystemStaffCount"])
+                                      source_staff_count=selection["sourceSystemStaffCount"],
+                                      excluded_voice_measures=selection["excludedVoiceMeasures"],
+                                      ignore_regions=[{"page": item["page"], "box": item["mark_box"]}
+                                                      for item in metadata_report.get("metronome_symbols", [])
+                                                      if "mark_box" in item])
         except (ImageCheckError, ImportError, OSError, ET.ParseError) as error:
             # A check that cannot run must stay visible; never treat it as a clean result.
             try:

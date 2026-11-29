@@ -95,7 +95,7 @@ docker compose up --build
 ```
 
 - 通常画面：http://localhost:5173
-- 確認・編集の試作画面：http://localhost:5173/review.html （試作コードが作業フォルダにある場合）
+- PDF・PNGの確認画面：http://localhost:5173/ の「検の章」（フロントのPR #8で追加）
 - APIドキュメント：http://localhost:8000/docs
 - 動作確認：http://localhost:8000/api/health （`{"status":"ok"}`を返す）
 - MusicXML変換：`POST /api/analyze`（`file`フィールドで送信、5MiBまで）
@@ -235,7 +235,7 @@ backend/privateの曲と.envはコミットしません。privateはイメージ
 ```text
 PDF / PNG
  → POST /api/review/recognize
- → Score（編集用の音データ）+ MusicXML + 未認識項目・注意事項
+ → MusicXML（確認用）+ Score（曲情報・糸譜変換用）+ 未認識項目・注意事項
  → フロント：原本と五線譜を表示、人間が音・休符・タイ・文字情報を修正
  → POST /api/review/convert（編集後のScore、confirmed: true）
  → 調弦候補・糸譜のJSON
@@ -243,12 +243,11 @@ PDF / PNG
 
 **担当範囲と接続する場所**
 
-- バックエンド：`backend/main.py` がAPIの窓口。`backend/koto/omr.py` がAudiverisを呼び出して認識し、既存の `parse.py` / `tuning.py` / `assign.py` / `grid.py` / `to_json.py` で解析・変換します。
-- フロントエンド：APIへファイルを送り、返ってきたデータを表示・編集し、確認後のScoreを送ります。接続の見本は `frontend/src/review.js` の `request()` と2つのAPIを呼ぶ箇所です。
-- 五線譜表示用のMusicXMLは、編集するたびにフロント側でScoreから作り直します（`review-notation.js`）。描画・音符の選択は `review-staff.js`、PDF表示は `review-source.js`、編集・拍数チェックは `review-model.js` が担当します。
-- 確認・編集画面は `frontend/review.html`。通常の画面は `frontend/index.html` です。通常画面の `src/api.js` もmainで `POST /api/analyze` への実接続が入っています。
-
-参考の `review.html`・`review-*`・`review.js` などのフロント試作は、今回のバックエンドAPIとは別に共有する対象です。共有ブランチでファイルが見つからない場合は、フロント担当がAPI仕様から実装するか、試作コードを別途共有してください。Dockerは作業フォルダにあるフロントコードをイメージに含めます。
+- バックエンド：`backend/main.py` がAPI窓口、`backend/koto/omr.py` がAudiverisを呼び出します。解析・調弦・糸譜への整形もバックエンドが担当します。
+- 確認画面：`frontend/index.html` の「検の章」（`frontend/src/confirm/`）。PDF・PNGをアップロードすると認識後に進み、左に原本、右に上段の五線譜を表示します。MusicXML入力は従来どおり確認画面を経由せず糸譜に進みます。
+- `frontend/src/api.js` が `/api/review/recognize`・`/api/review/convert` に接続します。`frontend/src/confirm/adapter.js` の `musicXmlToConfirm()` がMusicXMLから編集用JSONを作り、`toReviewScore()` が確認後のJSONをScoreへ変換します。
+- 楽譜は `musicxml` から描画します。`score.notes` はタイをまとめた変換用データなので、そのまま確認画面の描画には使いません。編集・描画・原本表示・再生はフロントの `src/confirm/` が担当します。
+- このバックエンドPRを先にmainへ取り込み、その後フロントのPR #8を統合します。バックエンドPR単独の段階では、mainの従来の画面のみが入っています。
 
 **バックエンドの実行環境**
 
@@ -301,8 +300,8 @@ npm ci
 npm run dev
 ```
 
-Viteが表示したURLの `/review.html` を開きます（標準例：`http://localhost:5173/review.html`）。
-フロントの確認・編集画面は実APIに接続します。認識済みJSONを読み込んで表示・編集だけを試すこともできます。
+Viteが表示したURLの通常画面を開きます（標準例：`http://localhost:5173/`）。
+PDF・PNGを選ぶと認識APIに接続し、「検の章」へ進みます。読み取りなしの表示確認には、フロントの「さくら（PDF読み取りのお試し）」を使います。
 
 #### 1. 読み取りAPI
 
@@ -359,7 +358,7 @@ FormDataの `Content-Type` はブラウザに設定させます。手動指定�
 }
 ```
 
-- `score`：編集対象の曲情報・音データ。形式は下の「ScoreとNoteの約束」を参照。
+- `score`：曲情報の入力欄の初期値と、タイを合算した変換用音データ。確認画面の五線譜は `musicxml` から作ります。形式は下の「ScoreとNoteの約束」を参照。
 - `musicxml`：認識直後のMusicXMLの文字列。フロントでは調号・音部記号・改行位置などの取得にも使います。編集後も自動で更新される値ではありません。
 - `missing_fields`：未認識の項目名の配列（`title` / `composer` / `tempo`）。すべて認識できた場合は空配列です。
 - `warnings`：注意事項の文字列配列。原本との照合、未認識項目などを伝えます。
@@ -390,15 +389,11 @@ PDF・PNGはAudiverisで認識し、MusicXMLから先頭パートの `staff=1` �
 
 #### 確認画面の警告表示
 
-通常画面の「PDF・PNGを読み取って確認・編集」から `/review.html` を開けます。
-左に原本、右に選択した上段の再現譜を表示します。画像照合と拍数チェックの要確認小節は赤枠になり、読み取り時の注意・未認識の曲情報も表示します。
-「次の要確認へ」でテキスト編集の該当小節へ移動し、タイ欠落・音高不一致・検査不能などの理由を確認できます。
-画像の `noteIndex` とタイをまとめた編集用音の添字は異なるため、画像警告は小節単位で表示します。
-
-画像警告は音を編集しただけでは消しません。原本と照合して「この小節を確認済みにする」を押すと、その小節の画像警告の赤枠を解除できます。
-その後に音や曲情報を変更すると確認済み状態を取り消します。「ひとつ戻す」やデータ保存・読込でも警告と確認済み状態を保持します。
-拍数の不整合は確認済みにしても残ります。糸譜への変換には、拍数修正と全体の確認チェックが必要です。
-JSON保存の `review` は画面専用で、`/api/review/convert` に送る必要はありません。
+採用する画面は `index.html` の「検の章」です（`src/confirm/review.js`）。
+`reviewIssues` の理由を一覧に表示し、対応する小節と音符に印を付けます。「見る」で指摘箇所へ移動し、編集または「確認した」で指摘を処理します。
+指摘は読み取り直後のMusicXMLの `measure` / `noteIndex` に対応します。フロントは小節の目印を使い、編集で小節を足したり消したりした場合も追跡します。
+`verification.status=unavailable` の場合は全小節を赤くせず、「全部の小節を見比べる」案内を表示します。
+`warnings` は注意事項として表示しますが、`[画像照合]` で始まる行、`原本画像との照合でN件`、`ほかN件。詳細は` の行は指摘一覧と重なるので表示しません。
 
 #### タイトル・作曲者・テンポの自動補完
 
@@ -416,7 +411,7 @@ JSON保存の `review` は画面専用で、`/api/review/convert` に送る必�
 補助抽出は最大30秒の追加処理枠で動き、失敗しても音符の認識結果は返します。
 
 抽出結果は従来の `score.title` / `score.composer` / `score.tempo` に入り、返却する `musicxml` にも反映されます。
-既存の確認画面はそのままこれらの値を表示できます。抽出元・注意事項も表示する場合は、追加の `metadata` を使ってください。
+フロントは `score.title` / `score.composer` / `score.tempo` を入力欄の初期値に使います。未認識項目は `missing_fields`、注意事項は `warnings` で伝えます。`metadata` は抽出元を確認するための追加情報です。
 
 ```json
 {
@@ -524,20 +519,9 @@ Audiverisの音符座標・pitch・grade・slurを検出の入力には使いま
 - `evidenceScore`：曲線の形状照合の指標です。正解確率ではありません。
 - 指摘は従来の `warnings` にも日本語で要約されます。
 
-フロント担当への接続例（`body` が読み取りAPIの応答、`data` が `musicXmlToConfirm()` の結果）：
-
-```js
-const imageIssues = body.reviewIssues ?? [];
-data.suspiciousMeasures = [...new Set([
-  ...(data.suspiciousMeasures ?? []),
-  ...(body.suspiciousMeasures ?? []),
-])];
-// imageIssues の message・measure・noteIndex を確認画面の案内に使う。
-```
-
-**同梱の `/review.html` では、画像警告と拍数不一致の赤枠表示を実装済みです。別の確認画面へ統合するときも、`data.suspiciousMeasures` を描画条件に含めてください。**
-APIからの情報を保存するだけでは、既存の `measureStatus()` だけを使う描画に画像警告は出ません。
-画像の指摘は読み取り直後のデータに対応します。編集で音を増減した場合は、元の位置を追跡するか、指摘を解決済みとして管理します。
+フロントでは `src/api.js` が `reviewIssues` と `verification.status` / `summary` / `limits` を読み取り、`src/confirm/review.js` に渡します。
+`noteIndex` はタイをまとめる前のMusicXMLの順番です。バックエンドは選択した段・声部・和音の最高音に対応する順番を返します。
+画像照合の対象小節は曲末でも残すよう、`musicXmlToConfirm()` の `keepMeasures` に反映します。全音符を全休符と誤認識した小節を、末尾休符として消さないためです。
 
 現在の対象は、印刷された1段譜または上下2段の大譜表の上段・単旋律、一定の音部記号・調号、8ページ以内・合計8000万画素以内です。
 強い傾き・湾曲・低解像度・重嬰重変などは検査不能になる場合があります。
@@ -621,7 +605,7 @@ Noteの項目：
 - `offset`：小節の先頭から何拍後に始まるか。0以上、Scoreの `beats` 未満。
 - `beats`：音・休符の長さ。0より大きく64拍以下。**Scoreの `beats` は拍子、Noteの `beats` は長さです。**
 - `rest`：休符ならtrue、音符ならfalse。
-- `tuplet` / `tuplet_n`：連符のまとまり番号と何連符か。省略時はどちらも0。mainで追加された項目です。バックエンドの型に存在しますが、現在の試作画面の五線譜表示では連符は未対応です。
+- `tuplet` / `tuplet_n`：連符のまとまり番号と何連符か。省略時はどちらも0。mainで追加された項目です。バックエンドとフロントのadapterで受け渡す連符情報です。
 
 時間の単位は拍子の分母に合わせます。4/4なら1拍＝四分音符、6/8なら1拍＝八分音符です。
 テンポのBPMはこれとは別に四分音符基準です。
@@ -642,7 +626,7 @@ Noteの項目：
 - JSONの型・必須項目などのリクエスト検証エラーもHTTP 422ですが、FastAPIが返す `detail` は配列になります。フロントでは文字列・配列の両方を表示できるようにしてください。
 - 対象は一定拍子・先頭パートの上段の単旋律です。和音は既存parse.pyと同様に一番上の音だけを扱います。
 - 自動認識は誤りを含みます。拍数が合っても音高・タイなどが正しいとは限らないため、人間の原本確認を挟みます。
-- 現在の五線譜表示は連符など一部の長さに未対応です。表示できないデータはテキスト編集へ案内します。歌詞・強弱記号・原本と同じ余白や段組みは再現対象外です。
+- 確認画面はVexFlowで再描画します。歌詞・強弱記号・原本と同じ余白や段組みを完全に再現する機能ではありません。表示・編集の対応範囲は frontend/README.md を参照してください。
 
 API起動後、接続先の `/docs` からリクエスト形式を確認できます（標準例：`http://127.0.0.1:8000/docs`）。
 
@@ -660,7 +644,7 @@ API起動後、接続先の `/docs` からリクエスト形式を確認でき�
 
 和音は一番上の音だけ。タイでつながった音は1つにまとめる。
 
-下の「確認画面のJSON」はmainで追加された別形式の設計案です。現行の `/api/review/*` は上記のScore / Note形式を使い、タイを合計した音データを直接受け渡します。
+下の「確認画面のJSON」はフロント内で編集に使う形式です。`src/confirm/adapter.js` がMusicXMLからこの形式を作り、確定時にはタイをまとめたScore / Noteへ変換して `/api/review/convert` に送ります。
 
 ### ③ → ④ 調弦の候補（3案）
 
@@ -676,12 +660,11 @@ API起動後、接続先の `/docs` からリクエスト形式を確認でき�
 
 JSONの形と縦譜の描き方は [frontend/README.md](frontend/README.md) にまとめています（フロントとの約束はこちらが正）。
 
-### 確認画面のJSON（mainの設計案・未実装）
+### 確認画面のJSON（フロントの編集用形式）
 
-以下はmainで追加された、タイを分けたまま扱う別形式の設計案です。**`/api/convert` と `/api/analyze-notes` は未実装で、現行の `/api/review/*` とはURLも送受信形式も異なります。** この案へ統合する場合は、フロント・バック双方で形式変換とAPI実装を揃える必要があります。現在の接続には上の「PDF・PNGの読み取りと確認・編集（試作）」の仕様を使ってください。
-
-設計上は `/api/convert` が返し、`/api/analyze-notes` に送るJSONを想定しています。楽譜に書いてある通りの形にしてある（編集しやすいように）。
-[frontend/README.md](frontend/README.md) にも同じものを載せている。変えるときは両方直す。
+この形式は `frontend/src/confirm/` が編集・五線譜描画に使います。APIへそのまま送る形式ではありません。
+`musicXmlToConfirm()` が `/api/review/recognize` のMusicXMLから作り、`toReviewScore()` がタイ・連符・弱起を処理してScoreに変換し、`/api/review/convert` に送ります。
+`/api/convert`・`/api/analyze-notes` は作りません。対応する機能は既存の `/api/review/*` とフロントのadapterで実装します。
 
 ```json
 {
@@ -725,7 +708,7 @@ JSONの形と縦譜の描き方は [frontend/README.md](frontend/README.md) に�
 |---|---|
 | `title` / `composer` / `tempo` / `time` | 曲名、作曲者、テンポ（♩=いくつ）、拍子。`/api/analyze` と同じ |
 | `keySharps` | 調号の#の数（♭はマイナス。♭2つなら `-2`）。五線譜の調号を描くのと、↑↓キーで音を動かすのに使う |
-| `suspiciousMeasures` | 楽譜認識が怪しい小節の番号（**0始まり**。`measures` の何番目か）。赤枠を出す。`/api/analyze-notes` に送るときは付けなくていい |
+| `suspiciousMeasures` | 楽譜認識が怪しい小節の番号（**0始まり**。`measures` の何番目か）。赤枠を出す。Scoreに変換して送るときは付けなくていい |
 | `measures` | 小節のリスト。各小節の `notes` に、音符・休符を左から順に並べる |
 
 #### 音符・休符1つ
@@ -739,7 +722,7 @@ JSONの形と縦譜の描き方は [frontend/README.md](frontend/README.md) に�
 | `rest` | 休符なら `true`。音符なら書かない |
 | `dur` | 音符の種類：`"w"` 全音符、`"h"` 2分、`"q"` 4分、`"8"` 8分、`"16"` 16分、`"32"` 32分 |
 | `dots` | 付点の数（`0` か `1`） |
-| `tie` | 次の音とタイでつながっているなら `true`（小節をまたいでもいい）。**まとめずに分けたまま**。まとめるのは `/api/analyze-notes` の中 |
+| `tie` | 次の音とタイでつながっているなら `true`（小節をまたいでもいい）。**まとめずに分けたまま**。まとめるのは `adapter.js` の `toReviewScore()` の中 |
 | `tuplet` | 連符のまとまりの番号（曲の中で1から）。同じまとまりの音には同じ番号。連符でなければ書かない |
 | `tupletN` | 何連符か（3連符なら `3`）。`tuplet` があるときだけ |
 
@@ -747,7 +730,7 @@ JSONの形と縦譜の描き方は [frontend/README.md](frontend/README.md) に�
 - 長さ・拍の位置はJSONに持たない（`dur`・`dots`・連符から計算できる）。小節の中の位置は、前の音から足していけば出る
 - 1パート・単旋律だけ（今の解析と同じ）：パートが複数なら1つ目、和音は一番上の音、声部が複数なら1つ目。装飾音は入れない
 - 拍が合わない小節もそのまま返す（直すのは確認画面でユーザーがやる）
-- 曲の最後に続く休符だけの小節は、`/api/convert` で取り除いて返す
+- 曲の最後に続く休符だけの小節は、フロントの `musicXmlToConfirm()` で取り除く。ただし画像照合で指摘された末尾小節は `keepMeasures` で残す
 - 1小節目は弱起で短くてもいい
 - 途中で拍子・調号が変わる曲は、今は考えない（最初のものを使う）
 
@@ -801,16 +784,11 @@ JSONの形と縦譜の描き方は [frontend/README.md](frontend/README.md) に�
 - 理想：4の試作まで。フロントと一度つながっている
 - 1日目15時の中間発表で「アップロード → 縦譜」を見せたい
 
-### PDF・画像の読み込み（当初の拡張計画）
+### PDF・PNGの読み込みと確認画面の分担
 
-以下はmain側の設計案です。Audiveris・Java・OCRデータのDocker組み込みは今回実施しました。現行APIは `/api/review/*` で、下記の別形式のAPI案への統合は別途検討します。
-
-1. 解析担当：MusicXML → 確認画面のJSON を先に作る（Audiverisがなくても `ito.musicxml` で作れる）。フロントはこれをダミーデータにして画面を作り始める
-2. 並行して進める
-   - アルゴリズム担当：DockerのイメージにAudiveris・Java・OCRデータを入れる（組み込み済み。サイズは `docker image ls` で確認）
-   - 解析担当：`/api/convert`（PDF・画像 → Audiveris → 確認画面のJSON ＋ 怪しい小節）と `/api/analyze-notes`
-   - フロント担当：確認画面（原本の表示 → 五線譜の表示 → 編集）
-3. つなぐ：PDF をアップロード → 確認 → 糸譜 が一通り動く
+- バックエンド：`/api/review/recognize` と `/api/review/convert`。Audiveris・OCR・画像照合・上段選択・曲情報の補完を提供します。
+- フロントエンド：通常画面の「検の章」。原本・MusicXMLの表示、編集、指摘の確認、再生、Scoreへの変換を担当します。
+- バックエンドPRを先にmainへ取り込み、その後フロントPR #8を合わせます。APIの項目を変える場合は、先に両担当で共有します。
 
 ## ルール
 
@@ -832,11 +810,30 @@ JSONの形と縦譜の描き方は [frontend/README.md](frontend/README.md) に�
 
 ```bash
 docker compose exec backend python -m unittest discover -s tests -v
-docker compose exec frontend npm test
+# フロントPR #8を組み合わせた状態で実行
 docker compose exec frontend npm run build
 ```
 
-大譜表の上下段・別パート・時間移動・上段休符・和音とタイ、上段の画像警告を合成譜面で検証しています。
-曲情報補完・テンポ音符除外・通常の単旋律の回帰テストも含みます。実際の確認画面では警告表示・編集・確認済み操作・糸譜変換を確認します。
+上段の選択・時刻・和音とタイ、近接する下段音の除外、画像側の最高音選択、複数声部の未検証分類を合成譜面で検証します。
+曲情報補完・テンポ音符除外・通常譜の回帰テストも含みます。フロントとはadapterを通したScoreの送信と糸譜変換まで結合確認します。
 
-2026-11-29の検証：バックエンド46件・フロント12件が成功。上下2段の合成PDF/PNGは上段4音だけを返し、画像照合も4音を確認しました。実画面で音高警告の赤枠・理由・音符編集・確認済みと取消・糸譜変換を確認しています。
+### 上段の照合範囲と未検証の扱い
+
+原本の上下2段と再現した1段の画像全体を比較していません。原本の上段を検出し、隣の五線との中間で探索範囲を区切ります。
+和音は画像側も同じ横位置の最高音を選びます。XMLに合う音高を画像から選ぶことはしません。
+上段に複数声部があり選択声部だけを画像で区別できない場合、`voice_check_unavailable` として保留します。`selection.excludedVoiceMeasures`（0始まり）がその小節番号です。
+画像の音符数や調号を対応付けられない場合も、誤りと断定せず未検証として返します。
+`reviewIssues[].severity` は `warning`＝不一致候補、`info`＝未検証ですが、チームのフロントはcode・message・位置情報を使って指摘を扱います。
+画像の読み取りも推定なので、不一致候補だけで正誤は確定できません。`unavailable` では全小節へ印を付けず、全体を見比べる案内を表示します。
+
+### フロントPR #8との結合確認（2026-11-29）
+
+`feat/confirm-screen` の `e3c887d` とこのバックエンドを一時環境で組み合わせ、Dockerで確認しました。
+- バックエンドの回帰テスト54件が成功。
+- フロントの `npm run build` が成功。
+- 実際の「検の章」で、さくらPDFの認識→音の編集・取り消し→候補→糸譜表示を確認。
+- `adapter.js` の出力を変換APIへ送り、さくら・大譜表・ホ長調の5音小節・タイ・弱起の5ケースでHTTP 200を確認。
+- 公開サンプルのさくらは、テンポ記号全体（音符・数字）を画像照合から除外し、44音すべてを照合して指摘0件を確認。
+
+ホ長調の2段テストは同構成の合成画像では2フォントとも上段8音（2小節目5音）を確認しましたが、フロント担当の元PDFは未入手のため、そのファイルでの再検証は別途必要です。
+APIの既存項目は削除・改名していません。フロントが重複表示を避ける `warnings` の要約行の形式も維持しています。

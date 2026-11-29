@@ -109,6 +109,9 @@ class MetadataIntegrationTests(unittest.TestCase):
                 values,report=extract_metadata(p,EMPTY,font_archive=self.archive)
                 self.assertEqual(values,{'title':'Test Song','composer':'Alice','tempo':expected})
                 self.assertEqual(report['fields']['tempo']['source'],'metronome_image')
+                symbol=report['metronome_symbols'][0]
+                self.assertGreater(symbol['mark_box']['width'],symbol['box']['width'])
+                self.assertLess(symbol['mark_box']['y']+symbol['mark_box']['height'],500/1800)
 
     def test_image_dotted_quarter(self):
         with TemporaryDirectory() as td:

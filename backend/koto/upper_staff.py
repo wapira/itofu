@@ -43,9 +43,15 @@ def select_upper_staff(data):
     top = [n for n in part.findall('./measure/note') if n.findtext('staff', '1') == '1']
     voice = next((n.findtext('voice', '1') for n in top
                   if n.find('grace') is None and n.find('cue') is None), '1')
+    excluded_voice_measures = [i for i, m in enumerate(measures)
+                               if any(n.findtext('staff', '1') == '1'
+                                      and n.findtext('voice', '1') != voice
+                                      and n.find('pitch') is not None
+                                      and n.find('grace') is None and n.find('cue') is None
+                                      for n in m.findall('note'))]
     report = {'part': part.get('id', ''), 'partCount': len(parts),
               'sourceStaffCount': staff_count, 'sourceSystemStaffCount': system_staff_count,
-              'staff': 1, 'voice': voice,
+              'staff': 1, 'voice': voice, 'excludedVoiceMeasures': excluded_voice_measures,
               'applied': staff_count > 1 or len(parts) > 1,
               'policy': 'upper_staff_first_voice_highest_chord',
               'discardedNotes': sum(len(p.findall('./measure/note')) for p in parts[1:])}
