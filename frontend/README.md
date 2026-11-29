@@ -1,9 +1,30 @@
 # フロント設計書
 
-調弦の候補3案と、箏の楽譜（糸譜）を表示する画面です。PDF・PNG から読み込んだときの確認画面もここに含みます。プロジェクト全体の概要は [リポジトリのREADME](../README.md) を見てください。
+調弦の候補1〜3案と、箏の楽譜（糸譜）を表示する画面です。PDF・PNGから読み込んだときの確認・編集画面（検の章）もここに含みます。プロジェクト全体の概要は [リポジトリのREADME](../README.md) を見てください。
 
-**フロントの役割**：APIから返ってきたJSONを、並んでいる通りに描くこと。楽譜の解析や調弦の計算はすべてバックエンドで行います。
-確認画面だけは例外で、読み取った五線譜をユーザーが直せるように、フロントで音のリストを編集します（調弦の計算はしない）。
+**フロントの役割**：通常画面ではAPIから返ってきた糸譜JSONを、並んでいる通りに描きます。楽譜の認識・解析や調弦の計算はバックエンドで行います。確認・編集画面だけは、読み取った楽譜をユーザーが直せるように、フロントで音のデータを編集します（調弦の計算はしない）。
+
+## PDF・PNGの確認・編集機能：フロント担当への共有
+
+APIの仕様は [リポジトリREADMEの「PDF・PNGの読み取りと確認・編集（試作）」](../README.md#pdfpngの読み取りと確認編集試作) にまとめています。URL・送受信JSON・Score / Note・エラー・起動条件はそちらを共通の約束とします。
+
+- 確認画面：通常画面（`index.html`）の「検の章」。アップロードで PDF・PNG を選ぶと、読み取ったあとこの画面に進みます。大譜表は上段だけを表示・変換します（バックエンドが上段だけの MusicXML を返し、フロントでも1段目だけを使う）。`selection` に原本の段数・選択した段と声部が入ります。
+- 接続設定：`frontend/.env` の `VITE_API_BASE=http://127.0.0.1:8000`。Dockerの標準接続先は8000番です。8001番など別ポートを使う場合は末尾を合わせます。変更後はViteを再起動します。
+- `127.0.0.1` はフロントを使う人自身のPCです。別PCのAPIを使う場合は、そのPCのIPを接続先にし、バックエンド側のCORSにブラウザで開くフロントのURLを追加します。
+- 読み取り：`POST /api/review/recognize` にPDF・PNGをFormDataの `file` で送信。返る `musicxml` から確認画面のJSON（下の「確認画面のJSONの形」）を作って編集します（`src/confirm/adapter.js`）。`missing_fields` と `warnings` を扱い、仮のテンポを確定した認識結果として扱わないでください。
+- 曲情報の補完：読み取りAPIがタイトル・作曲者・テンポを自動補完し、従来の `score` と `musicxml` に反映します。未抽出は `missing_fields`、抽出元・注意事項は `metadata.fields` / `metadata.warnings`、テンポ音符を演奏音から除外した履歴は `metadata.corrections` です。詳細は [自動補完の仕様](../README.md#タイトル作曲者テンポの自動補完) を参照してください。
+- 原本画像の検査：`reviewIssues` の指摘を一覧で出し、指摘された小節に赤枠、指摘された音符（`noteIndex`）に赤い点線の四角を付けます。拍が合わない小節・音のない小節も赤枠です。「見る」でその音符へ飛び、直すか「確認した」で印を外せます（`src/confirm/review.js`）。照合できなかったとき（`unavailable`）は赤枠を付けず、全部の小節を見比べるよう知らせます。理由は `reviewIssues`、検査範囲は `verification` で返ります。`noteIndex` はタイをまとめる前のMusicXMLの順番です。詳しい形式は [画像照合APIの説明](../README.md#原本画像との照合タイ音高) を参照してください。
+- 編集中：確認画面のJSONから VexFlow で五線譜を描き直します。原本PDF・PNGはそのまま保持します。編集のたびにAPIを呼ぶ必要はありません。
+- 確定：人間の確認後、確認画面のJSONを Score に直して（`toReviewScore`）、`POST /api/review/convert` に `{ "score": 編集後のScore, "confirmed": true }` をJSONで送信します。`_id` など表示用の情報や認識直後のMusicXMLは送りません。
+- 変換結果：下の「JSONの形」と同じデータが返ります。候補数は1〜3件。Aがない場合もあります。
+- エラー：HTTPステータスを確認し、JSONの `detail` を表示します。リクエスト検証エラーでは `detail` が配列になります。
+- 認識はバックエンドのAudiverisで行います。フロントだけで表示・編集を試す場合は、アップロード画面の「📄 さくら（PDF読み取りのお試し）」で、原本（`public/sample-sakura.pdf`）と読み取り結果のダミー（`public/sample-confirm.json`）を開けます。
+
+確認画面のコードは `src/confirm/` にあります（下の「確認画面の作り方」）。
+
+Dockerならリポジトリ直下で `docker compose up --build` すると、フロントとバックエンドが起動します（標準：画面5173番、API8000番）。ホストにNode.jsやAudiverisを入れる必要はありません。フロントの変更は `docker compose up -d --build frontend` で反映します。接続先は直下のCompose用 `.env` の `VITE_API_BASE` で指定できます。
+
+Dockerを使わない場合の起動は `frontend/` で `npm ci` → `npm run dev`。`src/api.js` が `/api/analyze`・`/api/review/*` を呼びます。
 
 ## スケジュール
 
@@ -64,11 +85,9 @@ MusicXML を入れたときは②を飛ばして③へ進む。上の段階ナ�
 ## API
 
 - `POST http://localhost:8000/api/analyze`：MusicXMLを `multipart/form-data` で送る（フィールド名は `file`）。下のJSONが返る
-- `POST http://localhost:8000/api/review/recognize`：PDF・PNG を `multipart/form-data` で送る（フィールド名は `file`）。`score`（バックエンドの Score）・`musicxml`・`missing_fields`・`warnings` が返る
-- `POST http://localhost:8000/api/review/convert`：`{ "score": バックエンドの Score, "confirmed": true }` を `application/json` で送る。`/api/analyze` と同じ下のJSONが返る
-- `/api/review/*` の詳しい仕様はバックエンド担当がリポジトリの README にまとめている。フロントは下の「確認画面のJSONの形」で編集し、送り受けのときに `src/confirm/adapter.js` で変換する
-- 接続先は `frontend/.env` の `VITE_API_BASE`（例：`VITE_API_BASE=http://127.0.0.1:8000`）。変えたら Vite を再起動する
-- エラーのときは `{"detail": "メッセージ"}` が返る
+- `POST http://localhost:8000/api/review/recognize`：PDF・PNGをFormDataの `file` で送信。Score・MusicXML・未認識項目・注意事項が返る
+- `POST http://localhost:8000/api/review/convert`：編集後のScoreと `confirmed: true` をJSONで送信。下の糸譜JSONが返る
+- エラーの `detail` は文字列、リクエスト検証エラーでは配列
 - `GET http://localhost:8000/api/health`：動作確認用
 - http://localhost:8000/docs でAPIを試せる
 
@@ -123,10 +142,9 @@ MusicXML を入れたときは②を飛ばして③へ進む。上の段階ナ�
 確認画面の中で編集に使うJSON。楽譜に書いてある通りの形にしてある（編集しやすいように）。
 
 バックエンドの `/api/review/*` は別の形（タイをまとめ、音名を midi にした Score）を使うので、`src/confirm/adapter.js` で変換する。
-- 読み取り：`/api/review/recognize` が返す `musicxml` から、この形を作る（`musicXmlToConfirm`）。対象はバックエンドの `parse.py` と同じ（1パート目・1つ目の声部・和音は一番上の音・装飾音は無視・曲末の休符だけの小節は除く）
+- 読み取り：`/api/review/recognize` が返す `musicxml` から、この形を作る（`musicXmlToConfirm`）。対象はバックエンドの `parse.py` と同じ（1パート目・1つ目の声部・和音は一番上の音・装飾音は無視・曲末の休符だけの小節は除く。ただし原本画像との照合で指摘された小節は残す）
 - 確定：この形を Score に直して `/api/review/convert` に送る（`toReviewScore`）。タイでつながった同じ高さの音を1つにまとめ、拍の位置・長さは拍子の分母の単位にする。1小節目が弱起で短いときは、先頭に休符を足して埋める（バックエンドは空白を受け付けないため）
 - さくら・糸の MusicXML で、`toReviewScore(musicXmlToConfirm(xml))` がバックエンドの `parse_score(xml)` と同じ音のリストになることを確かめてある
-メインの [README](../README.md) にも同じものを載せている。変えるときは両方直す。
 
 ```json
 {
@@ -170,7 +188,7 @@ MusicXML を入れたときは②を飛ばして③へ進む。上の段階ナ�
 |---|---|
 | `title` / `composer` / `tempo` / `time` | 曲名、作曲者、テンポ（♩=いくつ）、拍子。`/api/analyze` と同じ |
 | `keySharps` | 調号の#の数（♭はマイナス。♭2つなら `-2`）。五線譜の調号を描くのと、↑↓キーで音を動かすのに使う |
-| `suspiciousMeasures` | 楽譜認識が怪しい小節の番号（**0始まり**。`measures` の何番目か）。赤枠を出す。フロントで計算する（バックエンドからは来ない） |
+| `suspiciousMeasures` | 楽譜認識が怪しい小節の番号（**0始まり**。`measures` の何番目か）。フロントで拍の合計から計算する（原本画像との照合の指摘は別に扱う） |
 | `measures` | 小節のリスト。各小節の `notes` に、音符・休符を左から順に並べる |
 
 **音符・休符1つ**
@@ -192,14 +210,14 @@ MusicXML を入れたときは②を飛ばして③へ進む。上の段階ナ�
 - 長さ・拍の位置はJSONに持たない（`dur`・`dots`・連符から計算できる）。小節の中の位置は、前の音から足していけば出る
 - 1パート・単旋律だけ（今の解析と同じ）：パートが複数なら1つ目、和音は一番上の音、声部が複数なら1つ目。装飾音は入れない
 - 拍が合わない小節もそのまま返す（直すのは確認画面でユーザーがやる）
-- 曲の最後に続く休符だけの小節は、読み取りのときに取り除く
+- 曲の最後に続く休符だけの小節は、読み取りのときに取り除く（原本画像との照合で指摘された小節は残す）
 - 1小節目は弱起で短くてもいい
 - 途中で拍子・調号が変わる曲は、今は考えない（最初のものを使う）
 
 ## 確認画面の作り方
 
-**いまの状態**：画面・原本の表示・五線譜の表示・編集・元に戻す・バックエンドの `/api/review/*` との接続まで作ってある（`src/confirm/`）。
-PDF・PNG の読み取りには、バックエンドと同じ環境に Audiveris が必要（今の Docker には入っていないので、入っていないときは「Audiverisが見つかりません」と出る）。
+**いまの状態**：画面・原本の表示・五線譜の表示・編集・元に戻す・再生・原本画像との照合の表示・バックエンドの `/api/review/*` との接続まで作ってある（`src/confirm/`）。
+PDF・PNG の読み取りには、バックエンドの Docker（Audiveris 入り）が必要。
 アップロード画面の「📄 さくら（PDF読み取りのお試し）」で、原本（`public/sample-sakura.pdf`）と読み取った結果のダミー（`public/sample-confirm.json`）を使って確認画面を試せる。
 ダミーは3小節目に読み間違いを1つ入れてある（最後の音が4分音符→8分音符）。
 
@@ -213,6 +231,8 @@ PDF・PNG の読み取りには、バックエンドと同じ環境に Audiveris
 | `src/confirm/model.js` | 編集用のデータと、編集の操作、小節の拍の確認、元に戻す。画面に触らない関数だけにする |
 | `src/confirm/notation.js` | VexFlow で五線譜を描く。どの音符がデータの何番目かを覚えておく |
 | `src/confirm/editor.js` | クリック・キー操作・ツールバーのボタンを、model.js の操作につなぐ |
+| `src/confirm/review.js` | 原本画像との照合の指摘（小節の目印で覚える・直したら外す・「確認した」） |
+| `src/confirm/player.js` | 読み取った楽譜を鳴らす（再生ボタン） |
 
 足すライブラリ：`vexflow`、`pdfjs-dist`
 
@@ -221,10 +241,11 @@ PDF・PNG の読み取りには、バックエンドと同じ環境に Audiveris
 - Vite では worker の場所を指定する：`GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url)`
 
 **五線譜**
-- 1段に4小節。連桁は `Beam.generateBeams`、タイは `StaveTie`、3連符は `Tuplet`、調号は `KeySignature`
+- 1段は最大4小節。小節ごとに音符を並べるのに必要な幅（VexFlow の最小幅）を測り、入りきらない小節は次の段へ送る（16分・32分音符の多い小節が重ならないように）
+- 連桁は `Beam.generateBeams`、タイは `StaveTie`、3連符は `Tuplet`、調号は `KeySignature`。1段目がヘ音記号の楽譜はヘ音記号で描く
 - 拍が合わない小節も描けるように、`Voice` は `SOFT` モードにする（そうしないとエラーになる）
 - 臨時記号を描くかどうかは `Accidental.applyAccidentals` で、調号と `alter` から決める
-- 拍が合わない小節は、うしろに赤い四角を敷いて示す
+- 拍が合わない小節・照合で指摘された小節は、うしろに赤い四角を敷いて示す。指摘された音符は赤い点線で囲む
 - 編集するたびに全部描き直す
 
 **編集**
@@ -263,14 +284,6 @@ PDF・PNG の読み取りには、バックエンドと同じ環境に Audiveris
 - さくら（同）：12小節は完全に一致。2小節だけの最後の段（13・14小節目）が丸ごと抜けた
 - 音の高さ・調号・拍子・それ以外のリズムは合っていた
 
-**作る順番**
-1. 解析担当に、`ito.musicxml` から確認画面のJSONを出してもらい、ダミーデータにする
-2. 確認画面の枠と画面の流れ（4画面にする、PDF・PNG を受け付ける、読み取り中の表示）
-3. 原本の表示（PDF.js）
-4. 五線譜の表示（VexFlow）＋赤枠＋「これで糸譜を作る」→ 一通りつながる
-5. 編集：まず選ぶ・高さ・長さ・消す・元に戻す。そのあと休符・付点・タイ・足す・♯♭
-6. 余裕があれば：原本の対応する場所を光らせる、直した MusicXML のダウンロード
-
 ## 縦譜の描き方
 
 参考の楽譜の画像はDiscordで別に送っていますので見ていただきたいです。
@@ -291,8 +304,10 @@ PDF・PNG の読み取りには、バックエンドと同じ環境に Audiveris
 - 技術はお任せ（たたき台は素のHTML/CSS/JS）
 - 作業は `frontend/` の中だけ。`backend/` は触らない
 - 作業前に `git pull`、区切りがついたら `commit` → `push`
-- Dockerは不要。APIはバックエンドの担当が起動します
+- Dockerで両方を起動できます。ホストでViteだけ動かす場合はDocker不要で、バックエンド担当が起動したAPIにも接続できます。
 
 ## 相談したいこと
 
 - 箏の書き方で分からないことは、いつでもDiscordで聞いてください
+
+照合の指摘の扱いは `src/confirm/review.js` にまとめています。本番ビルドは `npm run build` です。
