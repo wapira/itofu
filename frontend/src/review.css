@@ -24,3 +24,8 @@
 .recognition-warnings{margin:12px 16px;padding:12px 16px;border:1px solid #b95e33;border-radius:8px;background:#fff7ee;font-size:.88rem;line-height:1.6}
 .recognition-warnings ul{padding-left:20px;max-height:180px;overflow:auto}
 .image-review-frame{fill:#fff0e6;fill-opacity:.28;stroke:#b83b28;stroke-width:2;pointer-events:none}
+
+.image-review-frame.unverified{fill:#fff7d6;stroke:#b9841c}
+.measure.unverified{border-color:#c99c43;background:#fffaf0}.measure.unverified .measure-status{color:#8c6415}
+
+.badge.unverified{background:#fff0c4;color:#805c13}

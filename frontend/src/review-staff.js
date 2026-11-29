@@ -1,4 +1,4 @@
-import {activeReviewMeasures} from './review-flags.js';
+import {activeReviewMeasures, reviewLevelFor} from './review-flags.js';
 import {OpenSheetMusicDisplay} from 'opensheetmusicdisplay';
 import {DIVISIONS} from './review-notation.js';
 import {noteName, inspectScore} from './review-model.js';
@@ -62,8 +62,9 @@ export class ReviewStaff {
             const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
             rect.setAttribute('x',String(box.x-4));rect.setAttribute('y',String(box.y-7));
             rect.setAttribute('width',String(box.width+8));rect.setAttribute('height',String(box.height+14));
-            rect.setAttribute('class','image-review-frame');rect.setAttribute('rx','3');
-            rect.setAttribute('aria-label',(measure+1)+'小節目：原本画像との照合が必要');
+            const unverified=reviewLevelFor(task.score,measure)==='unverified'&&!inspectScore(task.score).errors.some(e=>e.measure===measure);
+            rect.setAttribute('class','image-review-frame'+(unverified?' unverified':''));rect.setAttribute('rx','3');
+            rect.setAttribute('aria-label',(measure+1)+(unverified?'小節目：画像の対応づけができず未検証':'小節目：不一致候補または拍数の問題を確認'));
             group.dataset.reviewMeasure=String(measure);
             group.prepend(rect);
           }

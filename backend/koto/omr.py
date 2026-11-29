@@ -301,7 +301,8 @@ def _extract_document(
             if len(books) != 1:
                 raise ImageCheckError("画像照合用の中間ファイルが保存されていません。")
             verification = verify_omr(books[0], musicxml, font_archive=archive,
-                                      source_staff_count=selection["sourceSystemStaffCount"])
+                                      source_staff_count=selection["sourceSystemStaffCount"],
+                                      excluded_voice_measures=selection["excludedVoiceMeasures"])
         except (ImageCheckError, ImportError, OSError, ET.ParseError) as error:
             # A check that cannot run must stay visible; never treat it as a clean result.
             try:
@@ -373,7 +374,8 @@ def _extract_document(
         messages.append("複数パートのうち先頭のパートだけを解析しています。")
     image_issues = verification.get("issues", [])
     if image_issues:
-        messages.append(f"原本画像との照合で{len(image_issues)}件の要確認箇所があります。")
+        uncertain = sum(item["severity"] == "info" for item in image_issues)
+        messages.append(f"原本画像との照合：不一致候補{len(image_issues)-uncertain}件、未検証{uncertain}件。未検証は間違いの判定ではありません。")
         messages.extend("[画像照合] " + item["message"] for item in image_issues[:20])
         if len(image_issues) > 20:
             messages.append(f"ほか{len(image_issues) - 20}件。詳細はverification.issuesを確認してください。")

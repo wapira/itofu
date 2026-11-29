@@ -1,4 +1,4 @@
-import {normalizeReview, activeReviewMeasures, reviewIssuesFor, reviewMeasureCount} from './review-flags.js';
+import {normalizeReview, activeReviewMeasures, reviewIssuesFor, reviewMeasureCount, reviewLevelFor} from './review-flags.js';
 import {PDFPreview} from './review-source.js';
 import {scoreToMusicXML, readNotation} from './review-notation.js';
 import {ReviewStaff} from './review-staff.js';
@@ -97,8 +97,10 @@ function render() {
   $('editor-count').textContent = checks.measures.length+'小節 / '+score.notes.filter(n=>!n.rest).length+'音 / '+score.notes.filter(n=>n.rest).length+'休符';
   const problemMeasures = new Set([...checks.errors.filter(e=>e.measure!==null).map(e=>e.measure), ...activeReviewMeasures(score)]);
   $('check-count').hidden = false;
-  $('check-count').className = 'badge'+(checks.errors.length||problemMeasures.size?' problem':'');
-  $('check-count').textContent = checks.errors.length||problemMeasures.size ? problemMeasures.size+'小節を要確認' : '拍数チェック OK';
+  const unverifiedCount = [...activeReviewMeasures(score)].filter(m=>reviewLevelFor(score,m)==='unverified'&&!checks.errors.some(e=>e.measure===m)).length;
+  const problemCount = problemMeasures.size-unverifiedCount;
+  $('check-count').className = 'badge'+(problemCount||checks.errors.length?' problem':unverifiedCount?' unverified':'');
+  $('check-count').textContent = [problemCount?problemCount+'小節を要確認':'',unverifiedCount?unverifiedCount+'小節は未検証':''].filter(Boolean).join(' / ') || (checks.errors.length?'入力内容を確認':'拍数チェック OK');
   $('recognition-info').textContent = state.missing.length ? '原譜から読み取れなかった項目：'+state.missing.map(n=>({title:'タイトル',composer:'作曲者',tempo:'テンポ'}[n]??n)).join('・')+(state.missing.includes('tempo')?'。テンポは読み取り時の仮設定です。必要に応じて編集してください。':'。必要に応じて入力してください。') : '文字情報も、原本に合っているか確認してください。';
   if (score._notation.inferred) $('recognition-info').textContent += ' 調号・音部記号の情報がないため、調号なし・ト音記号で表示しています。上の設定から変更できます。';
   const review = score._review ?? {};
@@ -106,15 +108,17 @@ function render() {
   if (review.selection?.applied) notices.unshift('変換対象：先頭パートの上段。下段は糸譜に含めません。');
   $('recognition-warnings').hidden = !notices.length && !activeReviewMeasures(score).size;
   $('recognition-warnings').innerHTML = '<strong>読み取り時の注意</strong><ul>'+notices.map(text=>'<li>'+escape(text)+'</li>').join('')+'</ul>' +
-    (activeReviewMeasures(score).size ? '<p>画像照合の指摘は赤枠の小節で確認できます。編集しても自動では消えません。「次の要確認へ」から原本と見比べてください。</p>' : '');
+    (activeReviewMeasures(score).size ? '<p>赤枠は不一致候補・拍数の問題、黄枠は対応づけができない未検証です。未検証は間違いの判定ではありません。編集しても自動では消えません。「次の要確認へ」から原本と見比べてください。</p>' : '');
   const globalErrors = checks.errors.filter(e=>e.measure===null);
   $('global-issues').hidden = !globalErrors.length;
   $('global-issues').textContent = globalErrors.map(e=>e.message).join(' ');
   $('measures').innerHTML = checks.measures.map(m => {
     const imageIssues = reviewIssuesFor(score, m.index);
-    const issues = [...checks.errors.filter(e=>e.measure===m.index), ...imageIssues];
-    return '<section class="measure'+(issues.length?' problem':'')+'" id="measure-'+m.index+'" data-measure="'+m.index+'">'+
-      '<div class="measure-header"><h3>'+(m.index+1)+'小節目</h3><span class="measure-status">'+(issues.length?'要確認':'拍数 OK')+'</span><button data-add="'+m.index+'">音を追加</button></div>'+
+    const rhythmIssues = checks.errors.filter(e=>e.measure===m.index);
+    const unverified = !rhythmIssues.length && reviewLevelFor(score,m.index)==='unverified';
+    const issues = [...rhythmIssues, ...imageIssues];
+    return '<section class="measure'+(unverified?' unverified':issues.length?' problem':'')+'" id="measure-'+m.index+'" data-measure="'+m.index+'">'+
+      '<div class="measure-header"><h3>'+(m.index+1)+'小節目</h3><span class="measure-status">'+(unverified?'未検証':issues.length?'要確認':'拍数 OK')+'</span><button data-add="'+m.index+'">音を追加</button></div>'+
       issues.map(e=>'<p class="measure-issue">'+escape(e.message)+'</p>').join('')+
       (imageIssues.length?'<button data-reviewed="'+m.index+'">原本と照合して、この小節を確認済みにする</button>':'')+
       m.held.map(n=>'<div class="held">前の小節から '+escape(noteName(n.midi))+' を伸ばしています（タイ・持続）。</div>').join('')+
@@ -301,7 +305,7 @@ async function renderNotation() {
     if(version!==notationVersion||!ready)return;
     generatedXML=data.xml;$('download-xml').disabled=false;
     const checks=inspectScore(score);
-    $('notation-status').textContent='音符・休符にカーソルを合わせると編集できます。クリック・タップで編集画面を固定。'+(checks.errors.length||activeReviewMeasures(score).size?' 赤枠は拍数の問題、または原本画像との不一致・未検証箇所です。':'');
+    $('notation-status').textContent='音符・休符にカーソルを合わせると編集できます。クリック・タップで編集画面を固定。'+(checks.errors.length||activeReviewMeasures(score).size?' 原本の上段だけを照合しています。赤枠は不一致候補・拍数の問題、黄枠は未検証です。':'');
   }catch(error){
     if(version!==notationVersion)return;
     staff.clear();$('notation-status').textContent='五線譜を表示できません：'+error.message;$('text-editor').open=true;

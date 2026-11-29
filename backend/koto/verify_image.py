@@ -59,6 +59,8 @@ class Staff:
     clef: str | None = None
     clef_line: int | None = None
     fifths: int | None = None
+    clip_top: int = 0
+    clip_bottom: int | None = None
 
     @property
     def space(self):
@@ -121,7 +123,7 @@ def unavailable(message, count=0):
     return {
         "status": "unavailable",
         "method": "image_geometry_v1",
-        "issues": [{"code": "image_check_unavailable", "severity": "warning",
+        "issues": [{"code": "image_check_unavailable", "severity": "info",
                     "page": None, "measure": None, "noteIndex": None, "message": message}],
         "suspiciousMeasures": list(range(count)),
         "summary": {"imageNotes": 0, "checkedPitches": 0, "candidateTies": 0,
@@ -148,7 +150,7 @@ def _font_bytes(archive=None):
     raise ImageCheckError("照合用の音楽フォントが見つかりません。Dockerを再ビルドしてください。")
 
 
-def verify_omr(path, musicxml, *, font_archive=None, source_staff_count=None):
+def verify_omr(path, musicxml, *, font_archive=None, source_staff_count=None, excluded_voice_measures=None):
     """Read only bounded binary rasters from Audiveris .omr, not recognized symbols."""
     try:
         with ZipFile(path) as z:
@@ -167,7 +169,7 @@ def verify_omr(path, musicxml, *, font_archive=None, source_staff_count=None):
                     raise ImageCheckError("照合用のページ画像が大きすぎます。")
                 images.append(z.read(name))
         return verify_images(images, musicxml, fonts=_font_bytes(font_archive),
-                             source_staff_count=source_staff_count)
+                             source_staff_count=source_staff_count, excluded_voice_measures=excluded_voice_measures)
     except (BadZipFile, KeyError, OSError) as error:
         raise ImageCheckError("原本画像の中間ファイルを読み込めません。") from error
 
@@ -223,14 +225,19 @@ class _Detector:
                 i += 1
         if not result or len(result) > 64:
             raise ImageCheckError("五線のまとまりを照合できませんでした。")
+        # Bound each staff by its neighbours BEFORE selecting only upper staves.
+        # Otherwise high bass notes can enter the treble template search window.
+        for i, staff in enumerate(result):
+            staff.clip_top = round((result[i-1].lines[-1] + staff.lines[0]) / 2) if i else 0
+            staff.clip_bottom = round((staff.lines[-1] + result[i+1].lines[0]) / 2) if i+1 < len(result) else ink.shape[0]
         return result, horizontal
 
     def symbols(self, ink, staff, code, kind, threshold=SYMBOL_THRESHOLD, x_range=None):
         cv, np, s = self.cv, self.np, staff.space
         left, right = x_range or (staff.left, staff.right)
         left, right = max(0, int(left)), min(ink.shape[1], int(right))
-        top = max(0, round(staff.lines[0] - 4 * s))
-        bottom = min(ink.shape[0], round(staff.lines[-1] + 4 * s))
+        top = max(staff.clip_top, round(staff.lines[0] - 4 * s))
+        bottom = min(staff.clip_bottom if staff.clip_bottom is not None else ink.shape[0], round(staff.lines[-1] + 4 * s))
         area = ink[top:bottom, left:right]
         hits = []
         for font in self.fonts:
@@ -416,13 +423,14 @@ def _key_alter(step, fifths):
     return (1 if fifths > 0 else -1) if step in order[:abs(fifths)] else 0
 
 
-def verify_images(images, musicxml, *, fonts, source_staff_count=None):
+def verify_images(images, musicxml, *, fonts, source_staff_count=None, excluded_voice_measures=None):
     """Return JSON-ready issues indexed by raw printed MusicXML notes (not merged Score)."""
     from PIL import Image, UnidentifiedImageError
     detector = _Detector(fonts)
     cv, np = detector.cv, detector.np
     from .upper_staff import select_upper_staff
     musicxml, selection = select_upper_staff(musicxml)
+    excluded_voice_measures = set(selection["excludedVoiceMeasures"] if excluded_voice_measures is None else excluded_voice_measures)
     source_staff_count = source_staff_count or selection["sourceSystemStaffCount"]
     if source_staff_count not in (1, 2):
         raise ImageCheckError("画像照合は1段または上下2段の大譜表が対象です。")
@@ -495,7 +503,9 @@ def verify_images(images, musicxml, *, fonts, source_staff_count=None):
         measure = head.measure if head is not None and measure is None else measure
         note = head.note_index if head is not None and note is None else note
         shape = box or (head.box if head else None)
-        item = {"code": code, "severity": "warning", "page": page,
+        unverified = code in {"image_note_count_mismatch", "pitch_unverified", "tie_endpoint_unverified",
+                              "tie_unverified", "cross_system_tie_unverified", "voice_check_unavailable", "notation_context_unverified"}
+        item = {"code": code, "severity": "info" if unverified else "warning", "page": page,
                 "measure": measure, "noteIndex": note, "message": message}
         if shape and page is not None:
             dims = pages[page]
@@ -515,22 +525,38 @@ def verify_images(images, musicxml, *, fonts, source_staff_count=None):
     offset = 0
     for staff, no_lines in systems:
         local_count = len(staff.boundaries) - 1
+        # Chord policy is highest tone on BOTH sides; never select an image
+        # head by matching the XML pitch (that would hide real pitch errors).
+        groups = []
+        for head in staff.heads:
+            if groups and head.measure == groups[-1][0].measure and head.x-groups[-1][0].x < staff.space*.45:
+                groups[-1].append(head)
+            else:
+                groups.append([head])
+        staff.heads = [min(group, key=lambda h:h.y) for group in groups]
         for h in staff.heads:
             h.measure += offset
             all_heads.append(h)
         if (staff.clef, staff.clef_line) != contexts[offset][0] or staff.fifths != contexts[offset][1]:
             partial = partial or staff.fifths is None
-            issue("notation_context_mismatch",
-                  f"{offset + 1}小節目の段：画像の音部記号・調号と認識結果が一致しません。",
+            issue("notation_context_unverified" if staff.fifths is None else "notation_context_mismatch",
+                  (f"{offset + 1}小節目の段：画像から調号を確定できず、音高は未検証です。" if staff.fifths is None
+                   else f"{offset + 1}小節目の段：画像側の音部記号・調号の推定と認識結果に差があります。"),
                   measure=offset, expected={"clef": contexts[offset][0], "fifths": contexts[offset][1]},
                   observed={"clef": [staff.clef, staff.clef_line], "fifths": staff.fifths})
         for m in range(offset, offset + local_count):
             heads = [h for h in staff.heads if h.measure == m]
             pitched = [(i, n) for i, n in enumerate(xml_notes[m]) if _pitch(n) is not None]
+            if m in excluded_voice_measures:
+                partial = True
+                issue("voice_check_unavailable",
+                      f"{m + 1}小節目：上段に複数の声部があるため、選択した声部だけを画像で区別できません。未検証です。",
+                      head=heads[0] if heads else None, measure=m)
+                continue
             if len(heads) != len(pitched):
                 partial = True
                 issue("image_note_count_mismatch",
-                      f"{m + 1}小節目：画像の音符数（{len(heads)}）と認識結果（{len(pitched)}）が一致しません。",
+                      f"{m + 1}小節目：画像の音符（{len(heads)}個）と選択した音符（{len(pitched)}個）を対応付けられず、未検証です。",
                       head=heads[0] if heads else None, measure=m,
                       expected=len(heads), observed=len(pitched))
                 continue
@@ -546,9 +572,11 @@ def verify_images(images, musicxml, *, fonts, source_staff_count=None):
                     checked_pitches += 1
                     if head.midi != pitch[2]:
                         issue("pitch_mismatch",
-                              f"{m + 1}小節目の{i + 1}番目：画像上の音高と認識結果が一致しません。",
+                              f"{m + 1}小節目の{i + 1}番目：画像側の推定音高と認識結果に差があります。原本で確認してください。",
                               head=head, expected=head.midi, observed=pitch[2])
         for a, b in zip(staff.heads, staff.heads[1:]):
+            if a.measure in excluded_voice_measures or b.measure in excluded_voice_measures:
+                continue
             if a.rank is None or a.rank != b.rank:
                 continue
             if a.midi is not None and b.midi is not None and a.midi != b.midi:
@@ -572,7 +600,7 @@ def verify_images(images, musicxml, *, fonts, source_staff_count=None):
     curved_pairs = {(a.measure, a.note_index, b.measure, b.note_index) for a, b, _ in curves}
     flat = [(m, i, n) for m, notes in enumerate(xml_notes) for i, n in enumerate(notes)]
     for k, (m, i, n) in enumerate(flat):
-        if not _starts_tie(n) or _pitch(n) is None:
+        if m in excluded_voice_measures or not _starts_tie(n) or _pitch(n) is None:
             continue
         nxt = flat[k + 1] if k + 1 < len(flat) else None
         a = mapping.get((m, i))

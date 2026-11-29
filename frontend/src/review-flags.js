@@ -34,3 +34,9 @@ export function reviewMeasureCount(review) {
   for (const issue of review.issues ?? []) indices.push(issue.measure, issue.relatedMeasure);
   return Math.max(0, ...indices.filter(validMeasure).map(m=>m+1));
 }
+
+const mismatchCodes = new Set(['pitch_mismatch','missing_tie','invalid_tie','notation_context_mismatch']);
+export function reviewLevelFor(score, measure) {
+  if (!activeReviewMeasures(score).has(measure)) return null;
+  return reviewIssuesFor(score, measure).some(i=>mismatchCodes.has(i.code)) ? 'mismatch' : 'unverified';
+}

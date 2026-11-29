@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeReview, activeReviewMeasures, reviewIssuesFor, reviewMeasureCount} from './review-flags.js';
+import {normalizeReview, activeReviewMeasures, reviewIssuesFor, reviewMeasureCount, reviewLevelFor} from './review-flags.js';
 import {prepareScore, payload, inspectScore} from './review-model.js';
 
 test('image issues include both ends of ties without mistaking raw noteIndex for merged indices',()=>{
@@ -41,4 +41,18 @@ test('a missed final measure stays visible and cannot vanish when flagged as rev
   assert.deepEqual(inspectScore(s).measures[19].gaps,[[0,4]]);
   review.resolvedMeasures=[19];
   assert.equal(reviewMeasureCount(review),20);
+});
+
+test('unverified mapping is amber even for legacy all-warning responses',()=>{
+  const s={_review:normalizeReview({reviewIssues:[{code:'image_note_count_mismatch',severity:'warning',measure:0,message:'数を対応付けられません'}]})};
+  assert.equal(reviewLevelFor(s,0),'unverified');
+});
+test('a genuine pitch discrepancy remains a red mismatch candidate',()=>{
+  const s={_review:normalizeReview({reviewIssues:[{code:'pitch_mismatch',severity:'warning',measure:0,message:'音高差'}]})};
+  assert.equal(reviewLevelFor(s,0),'mismatch');
+  s._review.resolvedMeasures=[0];assert.equal(reviewLevelFor(s,0),null);
+});
+test('a whole-page check failure is unverified rather than declaring all notes wrong',()=>{
+  const s={_review:normalizeReview({reviewIssues:[{code:'image_check_unavailable',measure:null,message:'検査不能'}],suspiciousMeasures:[0,1,2]})};
+  assert.deepEqual([0,1,2].map(m=>reviewLevelFor(s,m)),['unverified','unverified','unverified']);
 });

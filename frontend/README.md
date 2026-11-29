@@ -13,7 +13,7 @@ APIの仕様は [リポジトリREADMEの「PDF・PNGの読み取りと確認・
 - `127.0.0.1` はフロントを使う人自身のPCです。別PCのAPIを使う場合は、そのPCのIPを接続先にし、バックエンド側のCORSにブラウザで開くフロントのURLを追加します。
 - 読み取り：`POST /api/review/recognize` にPDF・PNGをFormDataの `file` で送信。返る `score` を編集対象とし、`musicxml` から調号・音部記号なども取得します。`missing_fields` と `warnings` を扱い、仮のテンポを確定した認識結果として扱わないでください。
 - 曲情報の補完：読み取りAPIがタイトル・作曲者・テンポを自動補完し、従来の `score` と `musicxml` に反映します。未抽出は `missing_fields`、抽出元・注意事項は `metadata.fields` / `metadata.warnings`、テンポ音符を演奏音から除外した履歴は `metadata.corrections` です。詳細は [自動補完の仕様](../README.md#タイトル作曲者テンポの自動補完) を参照してください。
-- 原本画像の検査：同梱画面ではAPIの `suspiciousMeasures`（0始まり）と拍数チェックを合併して赤枠表示します。「次の要確認へ」で理由を確認し、原本と照合後に小節を確認済みにできます。別の画面でも赤枠条件へ反映してください。理由は `reviewIssues`、検査範囲は `verification` で返ります。`noteIndex` はタイをまとめる前のMusicXMLの順番です。詳しい形式は [画像照合APIの説明](../README.md#原本画像との照合タイ音高) を参照してください。
+- 原本画像の検査：同梱画面ではAPIの `suspiciousMeasures`（0始まり）と拍数チェックと組み合わせ、不一致候補は赤枠、対応付け不能は黄枠の未検証として表示します。「次の要確認へ」で理由を確認し、原本と照合後に小節を確認済みにできます。別の画面でも赤枠条件へ反映してください。理由は `reviewIssues`、検査範囲は `verification` で返ります。`noteIndex` はタイをまとめる前のMusicXMLの順番です。詳しい形式は [画像照合APIの説明](../README.md#原本画像との照合タイ音高) を参照してください。
 - 編集中：ScoreからMusicXMLを生成し直して五線譜を更新します。原本PDF・PNGはそのまま保持します。編集のたびにAPIを呼ぶ必要はありません。
 - 確定：人間の確認後、`POST /api/review/convert` に `{ "score": 編集後のScore, "confirmed": true }` をJSONで送信します。`_id` など表示用の情報や認識直後のMusicXMLは送りません。
 - 変換結果：下の「JSONの形」と同じデータが返ります。候補数は1〜3件。Aがない場合もあります。
@@ -305,3 +305,5 @@ MusicXML を入れたときは②を飛ばして③へ進む。今の3画面に�
 - 箏の書き方で分からないことは、いつでもDiscordで聞いてください
 
 警告の取扱いは `src/review-flags.js` に集約しています。フロントの回帰テストは `npm test`、本番ビルドは `npm run build` です。
+
+画像警告は `reviewLevelFor()` で分類します。不一致候補は赤枠、音符数・複数声部などで対応付け不能なら黄枠の「未検証」です。`info` を「音が間違い」と表示しないでください。拍数のエラーは従来どおり赤枠です。
