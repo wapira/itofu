@@ -54,7 +54,8 @@ async function errorFrom(res, fallback, missingMessage) {
  * 楽譜の PDF・PNG を楽譜認識にかけて、確認画面のJSONにする（POST /api/review/recognize）。
  * バックエンドが返す MusicXML から、楽譜に書いてある通りの形（確認画面のJSON）を作る。
  * signal：読み取りをやめるときの AbortSignal
- * 返すもの：{ data, warnings, missingFields }
+ * 返すもの：{ data, warnings, missingFields, review }
+ *   review：原本画像との照合の結果 { status, summary, limits, issues }（issues の measure・noteIndex は0始まり）
  */
 export async function convertFile(file, signal) {
     const fd = new FormData();
@@ -70,10 +71,22 @@ export async function convertFile(file, signal) {
         composer: body.score?.composer,
         tempo: body.score?.tempo,
     });
+    // 原本画像との照合（バックエンドの verify_image）。指摘は一覧と赤枠で見せるので、
+    // warnings に同じ内容が文章で入っている行は除く
+    const verification = body.verification ?? {};
+    const review = {
+        status: verification.status ?? null,          // checked / partial / unavailable（なければ照合なし）
+        summary: verification.summary ?? null,
+        limits: verification.limits ?? [],
+        issues: body.reviewIssues ?? verification.issues ?? [],
+    };
+    const isImageLine = (w) => w.startsWith('[画像照合]')
+        || /^原本画像との照合で\d+件/.test(w) || /^ほか\d+件。詳細は/.test(w);
     return {
         data,
-        warnings: body.warnings ?? [],
+        warnings: (body.warnings ?? []).filter((w) => !isImageLine(w)),
         missingFields: body.missing_fields ?? [],
+        review,
     };
 }
 
@@ -106,7 +119,7 @@ export async function loadConfirmSample(sample) {
     if (!pdfRes.ok || !jsonRes.ok) throw new Error('サンプルの読み込みに失敗しました');
     const blob = await pdfRes.blob();
     const file = new File([blob], sample.pdf, { type: 'application/pdf' });
-    return { file, data: await jsonRes.json(), warnings: [], missingFields: [] };
+    return { file, data: await jsonRes.json(), warnings: [], missingFields: [], review: null };
 }
 
 

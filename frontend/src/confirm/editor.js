@@ -13,6 +13,7 @@ import {
 import { renderNotation, waitForFonts } from './notation.js';
 import { createOriginalView } from './original.js';
 import { createPlayer } from './player.js';
+import { STATUS_TEXT, dismissIssue, flaggedPlaces, issueList, prepareReview } from './review.js';
 
 /** 数字キー → 音符の種類（MuseScore と同じ並び） */
 const KEY_DURATIONS = { '2': '32', '3': '16', '4': '8', '5': 'q', '6': 'h', '7': 'w' };
@@ -26,6 +27,9 @@ export function createConfirmScreen({ root, onSubmit }) {
     const selectionEl = $('#confirm-selection');
     const errorEl = $('#confirm-error');
     const warningsEl = $('#confirm-warnings');
+    const reviewEl = $('#confirm-review');
+    const reviewHeadEl = $('#review-head');
+    const reviewListEl = $('#review-issues');
     const submitBtn = $('#btn-confirm-submit');
     const playBtn = $('#btn-play');
     const playFromStartBtn = $('#btn-play-start');
@@ -40,13 +44,15 @@ export function createConfirmScreen({ root, onSubmit }) {
     let history = new History();
     let layout = null;
     let busy = false;
+    let reviewState = null;   // 原本画像との照合の指摘（review.js）
 
     // ---------- 描く ----------
 
     function render({ scrollToSelection = false } = {}) {
         if (!score) return;
-        layout = renderNotation(notationEl, score, sel);
+        layout = renderNotation(notationEl, score, sel, { flagged: flaggedPlaces(reviewState, score) });
         updateSummary();
+        renderReview();
         updateSelectionInfo();
         updateButtons();
         if (scrollToSelection && layout.selectedBox) scrollIntoView(layout.selectedBox);
@@ -63,6 +69,69 @@ export function createConfirmScreen({ root, onSubmit }) {
         summaryEl.textContent = bad.length
             ? `${count}小節を読み取りました。赤い小節（${bad.map((m) => m + 1).join('・')}小節目）は拍が合いません。${emptyText}原本と見比べて直してください。`
             : `${count}小節を読み取りました。原本と見比べて、違うところや足りない小節があれば直してください。`;
+    }
+
+    /** まだ見てほしい照合の指摘（照合できなかったときの「全体」の指摘は除く） */
+    function activeImageIssues() {
+        if (!reviewState || reviewState.status === 'unavailable') return [];
+        return issueList(reviewState, score).filter((x) => x.active);
+    }
+
+    /** 照合の指摘の一覧を描く */
+    function renderReview() {
+        if (!reviewState?.status) {
+            reviewEl.hidden = true;
+            return;
+        }
+        reviewEl.hidden = false;
+        const list = issueList(reviewState, score);
+        const active = list.filter((x) => x.active).length;
+        const status = STATUS_TEXT[reviewState.status] ?? reviewState.status;
+        reviewEl.classList.toggle('has-active', active > 0);
+        reviewHeadEl.textContent = reviewState.status === 'unavailable'
+            ? `原本の画像との照合：${status}。印が付かないので、全部の小節を原本と見比べてください。`
+            : `原本の画像との照合：${status}。` + (active
+                ? `見てほしい所が${active}か所あります（赤枠・赤い点線）。直すか「確認した」を押してください。`
+                : '見てほしい所は残っていません。') + '印のない所も間違っていることがあります。';
+        reviewListEl.replaceChildren(...list.map((issue) => {
+            const li = document.createElement('li');
+            li.className = issue.resolved ? 'resolved' : issue.dismissed ? 'dismissed' : 'active';
+            const text = document.createElement('span');
+            text.className = 'review-message';
+            text.textContent = issue.message;
+            li.append(text);
+            if (issue.resolved || issue.dismissed) {
+                const state = document.createElement('span');
+                state.className = 'review-state';
+                state.textContent = issue.resolved ? '✓ 直しました' : '確認済み';
+                li.append(state);
+                return li;
+            }
+            if (issue.m !== null) {
+                const show = document.createElement('button');
+                show.type = 'button';
+                show.className = 'tool-btn';
+                show.textContent = '見る';
+                show.addEventListener('click', () => {
+                    stopPlaying();
+                    const notes = score.measures[issue.m].notes;
+                    const i = notes.length === 0 ? -1 : Math.min(issue.noteIndex ?? 0, notes.length - 1);
+                    select({ m: issue.m, i });
+                });
+                li.append(show);
+            }
+            const ok = document.createElement('button');
+            ok.type = 'button';
+            ok.className = 'tool-btn';
+            ok.textContent = '確認した';
+            ok.title = '原本と見比べて、このままで正しかったとき';
+            ok.addEventListener('click', () => {
+                reviewState = dismissIssue(reviewState, issue.id);
+                render();
+            });
+            li.append(ok);
+            return li;
+        }));
     }
 
     function updateSelectionInfo() {
@@ -271,6 +340,9 @@ export function createConfirmScreen({ root, onSubmit }) {
         const bad = badMeasures(score);
         if (bad.length && !window.confirm(
             `${bad.map((m) => m + 1).join('・')}小節目は拍が合っていません。このまま糸譜を作りますか？`)) return;
+        const imageIssues = activeImageIssues();
+        if (imageIssues.length && !window.confirm(
+            `原本の画像との照合で、まだ見ていない所が${imageIssues.length}か所あります。このまま糸譜を作りますか？`)) return;
         errorEl.hidden = true;
         busy = true;
         submitBtn.disabled = true;
@@ -317,10 +389,12 @@ export function createConfirmScreen({ root, onSubmit }) {
         /**
          * 原本のファイルと確認画面のJSONで開く。画面を表示してから呼ぶ（幅を測るため）。
          * warnings：読み取りの注意（そのまま並べて出す）、missingFields：読み取れなかった曲の情報（title / composer / tempo）
+         * review：原本画像との照合の結果（api.js の convertFile() の review。なければ照合なし）
          */
-        async open(file, data, { warnings = [], missingFields = [] } = {}) {
+        async open(file, data, { warnings = [], missingFields = [], review = null } = {}) {
             stopPlaying();
             score = structuredClone(data);
+            reviewState = prepareReview(score, review);   // 小節に目印を付け、照合の指摘を覚える
             showMeta(data, missingFields);
             warningsEl.replaceChildren(...warnings.map((w) => {
                 const li = document.createElement('li');

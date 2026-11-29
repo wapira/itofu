@@ -121,7 +121,7 @@ function showScore() {
 
 /**
  * 確認画面を開く。
- * file：原本、result：{ data（確認画面のJSON）, warnings, missingFields }
+ * file：原本、result：{ data（確認画面のJSON）, warnings, missingFields, review（原本画像との照合） }
  */
 async function openConfirm(file, result) {
     state.hasConfirm = true;
@@ -129,6 +129,7 @@ async function openConfirm(file, result) {
     await confirmScreen.open(file, result.data, {
         warnings: result.warnings,
         missingFields: result.missingFields,
+        review: result.review,
     });
 }
 

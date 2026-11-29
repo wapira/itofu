@@ -19,6 +19,7 @@ const COLOR_SELECTED = '#b83227';
 const COLOR_BAD_FILL = 'rgba(184, 50, 39, 0.10)';
 const COLOR_BAD_STROKE = '#b83227';
 const COLOR_SELECTED_MEASURE = 'rgba(31, 54, 77, 0.10)';
+const COLOR_FLAGGED_NOTE = '#b83227';
 
 /** 調号の#の数 → VexFlow の調号名 */
 const MAJOR_KEYS = {
@@ -40,9 +41,10 @@ export function waitForFonts() {
  * container：描く場所（中身は消して描き直す）
  * score：確認画面のJSON
  * sel：選んでいる音符 { m, i }（なければ null）
+ * flagged：原本画像との照合で指摘された場所（review.js の flaggedPlaces()）。その小節に赤枠、その音符に赤い点線の四角
  * 返すもの：{ hitTest(x, y) → sel | null, selectedBox }（x, y は container の中の座標）
  */
-export function renderNotation(container, score, sel) {
+export function renderNotation(container, score, sel, { flagged = new Map() } = {}) {
     // VexFlow は描く先の要素に幅を書き込むので、中に描く用の要素を作る（container は幅を測るだけにする）
     container.innerHTML = '';
     const width = Math.max(container.clientWidth, 320);
@@ -81,7 +83,7 @@ export function renderNotation(container, score, sel) {
         stave.setContext(ctx);
 
         // 拍が合わない小節は、うしろに赤い四角を敷く
-        if (!status[m].ok) {
+        if (!status[m].ok || flagged.has(m)) {
             const top = stave.getYForLine(0) - 14;
             const bottom = stave.getYForLine(4) + 14;
             ctx.save();
@@ -142,6 +144,7 @@ export function renderNotation(container, score, sel) {
     });
 
     drawTies(ctx, drawn);
+    drawFlaggedNotes(ctx, flagged, hits);
 
     return {
         selectedBox,
@@ -263,6 +266,17 @@ function buildTuplets(notes, staveNotes) {
 /** 連桁でつなげる長さ（8分より短い）か */
 function canBeam(staveNotes) {
     return staveNotes.every((n) => ['8', '16', '32'].includes(n.getDuration()));
+}
+
+/** 照合で指摘された音符を赤い点線で囲む */
+function drawFlaggedNotes(ctx, flagged, hits) {
+    for (const h of hits) {
+        if (!flagged.get(h.m)?.has(h.i)) continue;
+        ctx.save();
+        ctx.rect(h.x - 5, h.y - 5, h.w + 10, h.h + 10,
+            { fill: 'none', stroke: COLOR_FLAGGED_NOTE, 'stroke-width': 1.5, 'stroke-dasharray': '3,2' });
+        ctx.restore();
+    }
 }
 
 /** タイを描く。段をまたぐときは、段の終わりと次の段の始まりに分けて描く */

@@ -974,6 +974,59 @@ body {
   color: var(--ink-muted);
 }
 
+.confirm-review {
+  margin: -0.4rem 0 1rem;
+  padding: 0.6rem 1rem;
+  background: #fbf6e9;
+  border-left: 4px solid var(--gold-foil);
+  font-size: 0.88rem;
+}
+
+.confirm-review.has-active {
+  background: #fdf0ef;
+  border-left-color: var(--vermilion);
+}
+
+.review-head {
+  font-weight: 600;
+}
+
+.review-issues {
+  list-style: none;
+  margin-top: 0.35rem;
+  max-height: 11rem;
+  overflow-y: auto;
+}
+
+.review-issues li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0;
+  border-top: 1px dashed rgba(182, 146, 68, 0.35);
+}
+
+.review-message {
+  flex: 1;
+}
+
+.review-issues li.resolved .review-message,
+.review-issues li.dismissed .review-message {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+}
+
+.review-state {
+  font-size: 0.8rem;
+  color: var(--indigo-ai);
+  white-space: nowrap;
+}
+
+.review-issues .tool-btn {
+  padding: 0.15rem 0.5rem;
+  font-size: 0.8rem;
+}
+
 .confirm-meta {
   display: flex;
   flex-wrap: wrap;
