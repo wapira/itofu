@@ -5,6 +5,7 @@
  *     バックエンドの Score はタイをまとめ、音名を midi にしているので五線譜に描けない。
  *     そこで一緒に返ってくる MusicXML から、楽譜に書いてある通りの形を作る。
  *     対象はバックエンドの parse.py と同じ（1パート目・1つ目の声部・和音は一番上の音・装飾音は無視）。
+ *     ピアノ譜のような大譜表（1パートに2段）は、上の段だけを使う（music21 も段ごとに分けて1段目を使うため）。
  *
  *   確定：確認画面のJSON → バックエンドの Score（toReviewScore）
  *     タイでつながった同じ高さの音を1つにまとめ、拍の位置・長さを拍子の分母の単位にする。
@@ -41,6 +42,9 @@ export function musicXmlToConfirm(xmlText, meta = {}) {
         beatType: Number(first('attributes time beat-type')) || 4,
     };
     const keySharps = Number(first('attributes key fifths')) || 0;
+    // 使う段（大譜表なら1段目）の音部記号。ヘ音記号なら五線譜もヘ音記号で描く
+    const clefEl = part.querySelector('attributes clef[number="1"]') ?? part.querySelector('attributes clef');
+    const clef = clefEl?.querySelector('sign')?.textContent.trim() === 'F' ? 'bass' : 'treble';
 
     let divisions = 1;
     let tupletCount = 0;
@@ -58,6 +62,9 @@ export function musicXmlToConfirm(xmlText, meta = {}) {
             if (el.tagName !== 'note') continue;
             if (el.querySelector(':scope > grace')) continue;
             if (el.querySelector(':scope > cue')) continue;
+            // 大譜表の2段目以降の音は使わない（2段目も「声部1」と番号が付いていることがある）
+            const staff = el.querySelector(':scope > staff')?.textContent.trim() ?? '1';
+            if (staff !== '1') continue;
             const v = el.querySelector(':scope > voice')?.textContent.trim() ?? '1';
             voice ??= v;
             if (v !== voice) continue;
@@ -121,6 +128,7 @@ export function musicXmlToConfirm(xmlText, meta = {}) {
         tempo: meta.tempo ?? 80,
         time,
         keySharps,
+        clef,
         suspiciousMeasures: [],
         measures,
     };
