@@ -42,7 +42,7 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
     && apt-get update \
     && apt-get install -y --no-install-recommends \
       libfreetype6 libfontconfig1 libstdc++6 libgomp1 \
-      fonts-dejavu-core fonts-noto-cjk \
+      fonts-dejavu-core fonts-noto-cjk tesseract-ocr poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=java-runtime /opt/java/openjdk /opt/java/openjdk
 COPY --from=recognition-assets /opt/audiveris /opt/audiveris

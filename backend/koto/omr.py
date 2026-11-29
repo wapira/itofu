@@ -1,7 +1,8 @@
 """PDF・PNGの楽譜を元の形式のままAudiverisに渡し、曲情報と音符を取り出す。
 
 必要なもの：
-  - 既存requirements.txtのmusic21・Pillow
+  - 既存requirements.txtのmusic21・Pillow・OpenCV
+  - 補助抽出用のTesseract CLI・Poppler（Dockerに同梱）
   - 同じ実行環境にAudiverisのCLI
   - Audiveris用のOCR言語データ（既定はjpn+eng）
 
@@ -53,6 +54,8 @@ class ScoreExtraction:
     missing_fields: list[str]  # title / composer / tempo
     warnings: list[str]
     verification: dict = field(default_factory=dict)
+    metadata: dict = field(default_factory=dict)
+    selection: dict = field(default_factory=dict)
     # score.tempoは整数の四分音符BPM。未認識時の既定値はmissing_fieldsで区別する。
 
 
@@ -271,16 +274,34 @@ def _extract_document(
         if len(exported) != 1:
             raise RecognitionError("複数の楽譜が生成されました。1曲分のPDFまたは1ページの写真で試してください")
         musicxml = _read_musicxml(exported[0])
+        from .upper_staff import select_upper_staff
+        musicxml, selection = select_upper_staff(musicxml)
 
         # Keep recognition and independent image checking inside the same temporary
         # directory. BINARY.png is used only as source pixels, not recognized heads.
         from .verify_image import ImageCheckError, unavailable, verify_omr
         books = sorted(output.rglob("*.omr"))
+        archive = Path(executable).resolve().parent.parent / "app" / "audiveris.jar"
+        # Fill only absent fields, using the original first page before cleanup.
+        from .metadata import extract_metadata
+        initial = _metadata(_strip_namespaces(ET.fromstring(musicxml)))
+        values, metadata_report = extract_metadata(
+            input_path, dict(zip(("title", "composer", "tempo"), initial)),
+            languages=languages, font_archive=archive, force_scan=True,
+        )
+
+        from .filter_nonstaff import remove_metronome_note
+        musicxml, corrections = remove_metronome_note(
+            musicxml, books[0] if len(books) == 1 else None,
+            metadata_report.get("metronome_symbols", []), font_archive=archive,
+        )
+        metadata_report["corrections"] = corrections
+        metadata_report["warnings"].extend(item["message"] for item in corrections)
         try:
             if len(books) != 1:
                 raise ImageCheckError("画像照合用の中間ファイルが保存されていません。")
-            archive = Path(executable).resolve().parent.parent / "app" / "audiveris.jar"
-            verification = verify_omr(books[0], musicxml, font_archive=archive)
+            verification = verify_omr(books[0], musicxml, font_archive=archive,
+                                      source_staff_count=selection["sourceSystemStaffCount"])
         except (ImageCheckError, ImportError, OSError, ET.ParseError) as error:
             # A check that cannot run must stay visible; never treat it as a clean result.
             try:
@@ -302,13 +323,48 @@ def _extract_document(
     if not score.notes:
         raise RecognitionError("音符・休符を認識できませんでした。入力の譜面を確認してください")
 
-    title, composer, tempo = _metadata(root)
+    title, composer, tempo = (values[key] for key in ("title", "composer", "tempo"))
+    # Keep returned MusicXML consistent with the enriched Score used by the UI.
+    supplemented = {key for key, info in metadata_report["fields"].items()
+                    if info["source"] != "musicxml"}
+    if "title" in supplemented:
+        work = root.find("work")
+        if work is None:
+            work = ET.Element("work")
+            root.insert(0, work)
+        item = work.find("work-title")
+        if item is None:
+            item = ET.SubElement(work, "work-title")
+        item.text = title
+    if "composer" in supplemented:
+        identification = root.find("identification")
+        if identification is None:
+            identification = ET.Element("identification")
+            preceding = {"work", "movement-number", "movement-title"}
+            index = max((i + 1 for i, item in enumerate(root) if item.tag in preceding), default=0)
+            root.insert(index, identification)
+        ET.SubElement(identification, "creator", type="composer").text = composer
+    if "tempo" in supplemented:
+        measure = root.find("./part/measure")
+        if measure is not None:
+            direction = ET.Element("direction", placement="above")
+            metronome = ET.SubElement(ET.SubElement(direction, "direction-type"), "metronome")
+            ET.SubElement(metronome, "beat-unit").text = "quarter"
+            ET.SubElement(metronome, "per-minute").text = str(tempo)
+            ET.SubElement(direction, "sound", tempo=str(tempo))
+            attributes = measure.find("attributes")
+            measure.insert(list(measure).index(attributes)+1 if attributes is not None else 0, direction)
+    if supplemented:
+        musicxml = ET.tostring(root, encoding="utf-8", xml_declaration=True)
     score.title = title
     score.composer = composer
     score.tempo = max(1, round(tempo)) if tempo is not None else DEFAULT_TEMPO
     missing = [name for name, value in (("title", title), ("composer", composer), ("tempo", tempo))
                if value is None or value == ""]
     messages = ["自動認識の結果です。元の譜面と音符・リズム・文字を照合してください。"]
+    if selection["applied"]:
+        messages.append("大譜表・複数パートから先頭パートの上段だけを選びました。下段は糸譜に含めません。")
+    messages.extend(metadata_report["warnings"])
     if missing:
         messages.append("未認識の項目: " + ", ".join(missing))
     if tempo is None:
@@ -322,7 +378,7 @@ def _extract_document(
         if len(image_issues) > 20:
             messages.append(f"ほか{len(image_issues) - 20}件。詳細はverification.issuesを確認してください。")
     return ScoreExtraction(score=score, musicxml=musicxml, missing_fields=missing,
-                           warnings=messages, verification=verification)
+                           warnings=messages, verification=verification, metadata=metadata_report, selection=selection)
 
 
 def extract_pdf(
@@ -331,7 +387,7 @@ def extract_pdf(
 ) -> ScoreExtraction:
     """主な入口：PDFを直接Audiverisに渡す。複数ページも同じ1曲なら処理する。
 
-    PDFを文字として直接解釈する処理ではなく、Audiveris内部で画像化・認識する。
+    音符はAudiveris内部で画像化・認識。曲情報はPDF文字抽出・補助OCRでも補う。
     複数の独立した曲として出力された場合はエラーになる。
     """
     return _extract_document(source, audiveris=audiveris, languages=languages,
@@ -378,7 +434,7 @@ def main() -> None:
     except (RecognitionError, ValueError, OSError) as error:
         parser.exit(1, f"認識エラー: {error}\n")
     print(json.dumps({"score": asdict(result.score), "missing_fields": result.missing_fields,
-                      "warnings": result.warnings, "verification": result.verification}, ensure_ascii=False, indent=2))
+                      "warnings": result.warnings, "verification": result.verification, "metadata": result.metadata, "selection": result.selection}, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

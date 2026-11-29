@@ -96,6 +96,8 @@ def review_errors(score: Score) -> list[str]:
         errors.append("タイトル・作曲者は200文字までです")
     if not score.notes or len(score.notes) > 10000:
         return errors + ["音・休符は1〜10,000件で指定してください"]
+    if type(score.measure_count) is not int or not 0 <= score.measure_count <= 2000:
+        errors.append("小節数は0〜2000で指定してください")
     intervals = []
     for n in score.notes:
         if type(n.measure) is not int or not 0 <= n.measure < 2000:
@@ -121,7 +123,7 @@ def review_errors(score: Score) -> list[str]:
         if start < cursor - 1e-6:
             errors.append(f"{int(start // score.beats) + 1}小節目付近で音が重なっています")
         cursor = max(cursor, end)
-    end_of_measure = math.ceil((cursor - 1e-6) / score.beats) * score.beats
+    end_of_measure = max(math.ceil((cursor - 1e-6) / score.beats), score.measure_count) * score.beats
     if end_of_measure - cursor > 1e-6:
         errors.append(f"最後の小節に{end_of_measure - cursor:g}拍分の空白があります")
     return errors
@@ -150,6 +152,8 @@ def recognize_for_review(file: UploadFile = File(...)) -> dict:
         "missing_fields": result.missing_fields,
         "warnings": result.warnings,
         "verification": result.verification,
+        "metadata": result.metadata,
+        "selection": result.selection,
         "suspiciousMeasures": result.verification.get("suspiciousMeasures", []),
         "reviewIssues": result.verification.get("issues", []),
     }

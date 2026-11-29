@@ -8,18 +8,19 @@
 
 APIの仕様は [リポジトリREADMEの「PDF・PNGの読み取りと確認・編集（試作）」](../README.md#pdfpngの読み取りと確認編集試作) にまとめています。URL・送受信JSON・Score / Note・エラー・起動条件はそちらを共通の約束とします。
 
-- 試作画面：`review.html`（ViteのURLの`/review.html`）。
-- 接続設定：`frontend/.env` の `VITE_API_BASE=http://127.0.0.1:8000`。手元の確認環境は8001番なので、その場合は末尾を8001にします。変更後はViteを再起動します。
+- 確認画面：`review.html`（ViteのURLの`/review.html`）。通常画面にもリンクがあります。大譜表は上段だけを表示・変換します。`selection` に原本の段数・選択した段と声部が入ります。
+- 接続設定：`frontend/.env` の `VITE_API_BASE=http://127.0.0.1:8000`。Dockerの標準接続先は8000番です。8001番など別ポートを使う場合は末尾を合わせます。変更後はViteを再起動します。
 - `127.0.0.1` はフロントを使う人自身のPCです。別PCのAPIを使う場合は、そのPCのIPを接続先にし、バックエンド側のCORSにブラウザで開くフロントのURLを追加します。
 - 読み取り：`POST /api/review/recognize` にPDF・PNGをFormDataの `file` で送信。返る `score` を編集対象とし、`musicxml` から調号・音部記号なども取得します。`missing_fields` と `warnings` を扱い、仮のテンポを確定した認識結果として扱わないでください。
-- 原本画像の検査：APIの `suspiciousMeasures`（0始まり）を拍数チェックと合併し、赤枠の描画条件にも反映してください。理由は `reviewIssues`、検査範囲は `verification` で返ります。`noteIndex` はタイをまとめる前のMusicXMLの順番です。詳しい形式は [画像照合APIの説明](../README.md#原本画像との照合タイ音高) を参照してください。
+- 曲情報の補完：読み取りAPIがタイトル・作曲者・テンポを自動補完し、従来の `score` と `musicxml` に反映します。未抽出は `missing_fields`、抽出元・注意事項は `metadata.fields` / `metadata.warnings`、テンポ音符を演奏音から除外した履歴は `metadata.corrections` です。詳細は [自動補完の仕様](../README.md#タイトル作曲者テンポの自動補完) を参照してください。
+- 原本画像の検査：同梱画面ではAPIの `suspiciousMeasures`（0始まり）と拍数チェックを合併して赤枠表示します。「次の要確認へ」で理由を確認し、原本と照合後に小節を確認済みにできます。別の画面でも赤枠条件へ反映してください。理由は `reviewIssues`、検査範囲は `verification` で返ります。`noteIndex` はタイをまとめる前のMusicXMLの順番です。詳しい形式は [画像照合APIの説明](../README.md#原本画像との照合タイ音高) を参照してください。
 - 編集中：ScoreからMusicXMLを生成し直して五線譜を更新します。原本PDF・PNGはそのまま保持します。編集のたびにAPIを呼ぶ必要はありません。
 - 確定：人間の確認後、`POST /api/review/convert` に `{ "score": 編集後のScore, "confirmed": true }` をJSONで送信します。`_id` など表示用の情報や認識直後のMusicXMLは送りません。
 - 変換結果：下の「JSONの形」と同じデータが返ります。候補数は1〜3件。Aがない場合もあります。
 - エラー：HTTPステータスを確認し、JSONの `detail` を表示します。リクエスト検証エラーでは `detail` が配列になります。
 - 認識はバックエンドのAudiverisで行います。フロントだけで表示・編集を試す場合は、試作画面で認識済みJSONを開けます。
 
-参考の `review.html`・`review-*`・`review.js` などのフロント試作はローカルにあり、今回のバックエンド・READMEのみのコミットには含めません。共有ブランチでファイルが見つからない場合は、フロント担当がAPI仕様から実装するか、試作コードを別途共有してください。
+今回のブランチには `review.html`・`review-*`・`review.js` と依存関係を含めます。通常画面のリンクから確認・編集機能を使えます。
 
 **試作のファイル**
 
@@ -302,3 +303,5 @@ MusicXML を入れたときは②を飛ばして③へ進む。今の3画面に�
 ## 相談したいこと
 
 - 箏の書き方で分からないことは、いつでもDiscordで聞いてください
+
+警告の取扱いは `src/review-flags.js` に集約しています。フロントの回帰テストは `npm test`、本番ビルドは `npm run build` です。

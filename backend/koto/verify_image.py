@@ -148,7 +148,7 @@ def _font_bytes(archive=None):
     raise ImageCheckError("照合用の音楽フォントが見つかりません。Dockerを再ビルドしてください。")
 
 
-def verify_omr(path, musicxml, *, font_archive=None):
+def verify_omr(path, musicxml, *, font_archive=None, source_staff_count=None):
     """Read only bounded binary rasters from Audiveris .omr, not recognized symbols."""
     try:
         with ZipFile(path) as z:
@@ -166,7 +166,8 @@ def verify_omr(path, musicxml, *, font_archive=None):
                 if z.getinfo(name).file_size > MAX_ZIP_MEMBER:
                     raise ImageCheckError("照合用のページ画像が大きすぎます。")
                 images.append(z.read(name))
-        return verify_images(images, musicxml, fonts=_font_bytes(font_archive))
+        return verify_images(images, musicxml, fonts=_font_bytes(font_archive),
+                             source_staff_count=source_staff_count)
     except (BadZipFile, KeyError, OSError) as error:
         raise ImageCheckError("原本画像の中間ファイルを読み込めません。") from error
 
@@ -415,11 +416,16 @@ def _key_alter(step, fifths):
     return (1 if fifths > 0 else -1) if step in order[:abs(fifths)] else 0
 
 
-def verify_images(images, musicxml, *, fonts):
+def verify_images(images, musicxml, *, fonts, source_staff_count=None):
     """Return JSON-ready issues indexed by raw printed MusicXML notes (not merged Score)."""
     from PIL import Image, UnidentifiedImageError
     detector = _Detector(fonts)
     cv, np = detector.cv, detector.np
+    from .upper_staff import select_upper_staff
+    musicxml, selection = select_upper_staff(musicxml)
+    source_staff_count = source_staff_count or selection["sourceSystemStaffCount"]
+    if source_staff_count not in (1, 2):
+        raise ImageCheckError("画像照合は1段または上下2段の大譜表が対象です。")
     root = _xml(musicxml)
     parts = root.findall("part")
     if len(parts) != 1:
@@ -462,6 +468,15 @@ def verify_images(images, musicxml, *, fonts):
         _, ink = cv.threshold(gray, 0, 255, cv.THRESH_BINARY_INV | cv.THRESH_OTSU)
         staffs, horizontal = detector.staffs(ink, page)
         pages.append({"page": page, "width": int(ink.shape[1]), "height": int(ink.shape[0])})
+        if source_staff_count == 2:
+            if len(staffs) % 2:
+                raise ImageCheckError("上下の五線を対にできません。省略された段がないか確認してください。")
+            for upper, lower in zip(staffs[::2], staffs[1::2]):
+                tolerance = max(upper.space, lower.space) * 3
+                if (abs(upper.left-lower.left) > tolerance or abs(upper.right-lower.right) > tolerance
+                        or lower.lines[0] <= upper.lines[-1]):
+                    raise ImageCheckError("大譜表の上下段を画像上で対応付けられません。")
+            staffs = staffs[::2]
         for staff in staffs:
             no_lines = detector.detect(ink, staff, horizontal)
             systems.append((staff, no_lines))
@@ -596,7 +611,7 @@ def verify_images(images, musicxml, *, fonts):
         "pages": pages,
         "limits": [
             "一致は正しさの保証ではありません。自動修正・自動確定はしません。",
-            "印刷譜・1パート1段の単旋律・一定の音部記号と調号が対象です。",
+            "印刷譜・1段または大譜表の上段・単旋律・一定の音部記号と調号が対象です。",
             "強い傾き・湾曲・低解像度・重嬰重変は未対応です。",
             "段・ページをまたいで欠落したタイの検出は対象外です。",
         ],
